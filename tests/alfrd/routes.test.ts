@@ -308,6 +308,10 @@ describe('pay runs (CONTRACT §8)', () => {
     const closed = await api('POST', `entries/${lateApprove.body.id}/approve`, { manager: 'x' });
     assert.equal(closed.status, 409);
     assert.equal(closed.body.error.code, 'ALREADY_PAID');
+    assert.deepEqual(
+      closed.body.paid.map((p: { worker_id: string }) => p.worker_id),
+      ['w_a', 'w_b'],
+    );
 
     assert.equal(pay.calls.execute.length, 1);
     assert.ok(!JSON.stringify(mem.saved()).includes('MOCK-payout'), 'tokens are never stored');

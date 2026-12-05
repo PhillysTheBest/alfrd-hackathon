@@ -241,13 +241,20 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       // Changing hours while that week's money may be moving would make the paid hash a lie.
       const running = found && inFlight(store, isoWeek(found.date));
       if (running) throw runInProgress(running);
-      const entry = decideEntry(
-        store,
-        entryId,
-        reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
-        manager,
-        new Date(now()),
-      );
+      let entry: TimeEntry;
+      try {
+        entry = decideEntry(
+          store,
+          entryId,
+          reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
+          manager,
+          new Date(now()),
+        );
+      } catch (e) {
+        // A closed week: show the original payments, as every ALREADY_PAID body does (§9).
+        if (found && errorCode(e) === 'ALREADY_PAID') throw paidError(store, isoWeek(found.date));
+        throw e;
+      }
       io.save(store);
       return entry;
     });

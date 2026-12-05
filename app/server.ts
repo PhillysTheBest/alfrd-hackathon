@@ -11,7 +11,7 @@ import { createHandler, type WebDeps } from '../examples/alfrd-kit/handler.ts';
 import { createEvidenceStore } from '../examples/alfrd-kit/evidence.ts';
 import { createIntentStore } from '../examples/alfrd-kit/intents.ts';
 import { openBrowser } from '../examples/alfrd-kit/launch.ts';
-import { createMockPay, MockPayError } from './mock-pay.ts';
+import { createMockPay, MockPayError, type MockPayOptions } from './mock-pay.ts';
 import { ALFRD_PREFIX, createAlfrdRoutes, type Pay } from './routes.ts';
 
 const TEMPLATE_PATH = '/template/alfrd/';
@@ -96,8 +96,13 @@ await run(async () => {
   });
 
   const mockPay = process.env.ALFRD_PAY === 'mock';
+  // Mock only: outcomes for successive pay calls, e.g. ALFRD_MOCK_EXECUTE=OUTCOME_UNKNOWN,accept
+  const mockExecute = (process.env.ALFRD_MOCK_EXECUTE ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '') as NonNullable<MockPayOptions['execute']>;
   const alfrd = createAlfrdRoutes({
-    pay: mockPay ? createMockPay() : unconfiguredPay,
+    pay: mockPay ? createMockPay({ execute: mockExecute }) : unconfiguredPay,
     reserveWallet: (process.env.ALFRD_TAX_RESERVE_ADDRESS ?? '').trim(),
     mockPay,
   });
