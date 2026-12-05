@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Parcel · Contractor payouts</title>
+    <link rel="stylesheet" href="../shared/base.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <strong>Parcel</strong>
+        <small>Contractor payouts</small>
+      </div>
+      <div class="header-end">
+        <nav class="guide-links" aria-label="Guide">
+          <a href="/guide/">← Guide</a>
+          <a href="/sdp/">SDP setup</a>
+        </nav>
+        <span id="mode" class="badge"></span>
+      </div>
+    </header>
+    <main>
+      <div class="hero">
+        <p class="eyebrow">Contractor payouts</p>
+        <h1>Pay your whole team in one batch.</h1>
+        <p class="lede">
+          Add your contractors, check the exact amounts, and approve once. Parcel sends the batch in
+          USDC and shows what landed for each person.
+        </p>
+        <ul class="facts">
+          <li>Up to 10 contractors</li>
+          <li>Up to 100 USDC per run</li>
+          <li>You approve every batch</li>
+        </ul>
+      </div>
+      <section id="readiness" class="readiness" aria-live="polite" hidden></section>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <div id="slip" class="slip" aria-live="polite" hidden></div>
+      <section id="track"></section>
+    </main>
+    <footer>
+      Parcel is a starter product. Devnet test USDC only; signing stays on the server.
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

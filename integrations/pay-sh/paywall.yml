@@ -1,0 +1,33 @@
+name: alfrd-market-brief
+subdomain: alfrd-market-brief
+title: 'Alfrd sample market brief'
+description: 'A sample seller for the Alfrd agentic track. The content is fixed sample text.'
+category: data
+version: v1
+routing:
+  type: proxy
+  url: http://127.0.0.1:4020
+accounting: pooled
+
+# Pin the sandbox network. pay defaults to mainnet when this block is missing.
+operator:
+  currencies:
+    usd: ['USDC', 'USDT', 'CASH']
+  network: 'localnet'
+  fee_payer: true
+
+endpoints:
+  - method: GET
+    path: 'v1/health'
+    description: 'Health check'
+
+  - method: GET
+    path: 'v1/market-brief'
+    description: 'A short sample market brief'
+    metering:
+      dimensions:
+        - direction: usage
+          unit: requests
+          scale: 1
+          tiers:
+            - price_usd: 0.01

@@ -1,0 +1,200 @@
+/* Inkwell: invoicing that feels like paper. Warm cream, navy ink, vermilion stamp. */
+:root {
+  --ink: #1b2140;
+  --muted: #5f6480;
+  --line: #e4dccb;
+  --paper: #f4eee1;
+  --surface: #fffdf8;
+  --field: #fffdf8;
+  --accent: #c0412c;
+  --accent-soft: #fae6df;
+  --radius: 6px;
+  --shadow: 0 1px 0 rgba(27, 33, 64, 0.04), 0 12px 30px rgba(70, 50, 20, 0.1);
+}
+body {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 31px, rgba(27, 33, 64, 0.035) 31px 32px),
+    var(--paper);
+}
+.brand strong {
+  font-family: var(--serif);
+  font-size: 1.45rem;
+  font-style: italic;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+header {
+  border-bottom: 2px solid var(--ink);
+}
+main {
+  max-width: 74rem;
+  margin: auto;
+  padding: clamp(1.5rem, 4vw, 3rem) clamp(1rem, 4vw, 2rem);
+}
+.hero {
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--line);
+}
+h1,
+h2 {
+  font-family: var(--serif);
+  font-weight: 500;
+}
+h1 {
+  max-width: 17ch;
+  font-size: clamp(2.5rem, 6vw, 4.6rem);
+  letter-spacing: -0.035em;
+}
+h2 {
+  font-size: 1.5rem;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.4rem;
+  margin: 1.4rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.facts li::before {
+  content: '✦ ';
+  color: var(--accent);
+}
+.invoice-layout,
+.schedule-layout {
+  display: grid;
+  grid-template-columns: minmax(17rem, 1fr) minmax(0, 1.5fr);
+  gap: 2.2rem;
+  align-items: start;
+  padding-block: 2rem;
+}
+.schedule-layout {
+  border-top: 1px solid var(--line);
+}
+.card {
+  border-radius: var(--radius);
+}
+.card h2 {
+  margin-bottom: 0.2rem;
+}
+
+/* The invoice itself */
+.invoice-paper {
+  position: relative;
+  min-height: 24rem;
+  padding: clamp(1.6rem, 4vw, 3rem);
+  border: 1px solid var(--line);
+  border-top: 8px solid var(--ink);
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+.invoice-paper::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -9px;
+  left: 0;
+  height: 9px;
+  background: radial-gradient(circle at 7px -1px, transparent 6px, #fff 6.5px) 0 0 / 14px 9px
+    repeat-x;
+  filter: drop-shadow(0 2px 1px rgba(70, 50, 20, 0.12));
+}
+.invoice-paper .eyebrow {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.invoice-paper h2 {
+  font-size: 1.9rem;
+}
+.invoice-amount {
+  margin: 1rem 0;
+  padding: 0.6rem 0 1rem;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--serif);
+  font-size: clamp(2.6rem, 5vw, 3.8rem);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+.invoice-paper .status[data-progress='done'] {
+  padding: 0.25rem 0.8rem;
+  border: 2px solid var(--ok);
+  border-radius: 4px;
+  background: transparent;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: rotate(-3deg);
+}
+.private-link {
+  margin-top: 1.2rem;
+  padding: 1rem;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+/* Standing order timeline */
+.timeline-panel {
+  padding: 0.4rem 0;
+}
+.timeline {
+  margin: 1.5rem 0;
+  padding: 0 0 0 1.6rem;
+  border-left: 2px solid var(--ink);
+  list-style: none;
+}
+.timeline li {
+  position: relative;
+  margin: 0 0 1.3rem;
+  padding: 0.2rem 0 0 0.4rem;
+}
+.timeline li::before {
+  content: '';
+  position: absolute;
+  top: 0.55rem;
+  left: -2.2rem;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.timeline strong {
+  display: block;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+@media (max-width: 48rem) {
+  .invoice-layout,
+  .schedule-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.invoice-layout .card,
+.schedule-layout .card {
+  margin-top: 0;
+}
+.invoice-layout .card + .card,
+.schedule-layout .card + .card {
+  margin-top: 1rem;
+}
+.timeline-panel {
+  padding: 1.4rem 1.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.private-link button {
+  margin: 0.4rem 0.5rem 0 0;
+}

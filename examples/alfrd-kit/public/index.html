@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="The Alfrd starter kit for stablecoin payments on Solana: payouts, invoices and approved test-USDC payments."
+    />
+    <title>Alfrd Kit · Alfrd</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to guide</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/" aria-current="page">Home</a>
+        <div class="examples-menu guide-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="guide-panel"
+          >
+            <span>Guide</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="guide-panel" hidden>
+            <a href="/guide/"
+              ><strong>Hackathon guide</strong><small>The event, templates and schedule.</small></a
+            >
+            <a href="/guide/quickstart/"
+              ><strong>QuickStart</strong
+              ><small>Choose a track, then send your first payment.</small></a
+            >
+            <a href="/guide/build/"
+              ><strong>Using the Kit</strong><small>Prompts to get you started.</small></a
+            >
+            <a href="/guide/submissions/"
+              ><strong>Submissions</strong><small>What to hand in and how it is judged.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="rails-panel"
+          >
+            <span>Payment Rails</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="rails-panel" hidden>
+            <a href="/sdp/"
+              ><strong>SDP</strong><small>Set up devnet, keys and a funded wallet.</small></a
+            >
+            <a href="/pay-sh/"
+              ><strong>Pay.sh</strong><small>Agentic payments in a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="examples-panel"
+          >
+            <span>Examples</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="examples-panel" hidden>
+            <a class="workspace-link" href="/template/payouts/"
+              ><strong>Payouts</strong><small>Pay several contractors in one batch.</small></a
+            >
+            <a class="workspace-link" href="/template/invoices/"
+              ><strong>Programmable payments</strong
+              ><small>Invoices and recurring payments.</small></a
+            >
+            <a class="workspace-link" href="/template/agentic/"
+              ><strong>Agentic payments</strong
+              ><small>An agent buys inside a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main id="main" class="landing">
+      <section class="hero" aria-labelledby="hero-heading">
+        <div class="hero-copy">
+          <h1 id="hero-heading">Move value.<br />Keep control</h1>
+          <p class="lede">
+            Choose a stablecoin payment problem and turn one starter into your own product. Build
+            the experience, financial rules and commercial case; reuse the payment infrastructure.
+          </p>
+          <div class="hero-actions">
+            <a class="primary-action" href="/guide/">Start the guide</a>
+            <a class="secondary-action" href="/guide/quickstart/">Choose a track</a>
+          </div>
+        </div>
+        <figure class="hero-art">
+          <img
+            src="/assets/approval-gates.jpg"
+            alt="Abstract paper-cut channels carrying a luminous rail through a sequence of approval gates"
+          />
+        </figure>
+      </section>
+
+      <section class="landing-section ownership" aria-labelledby="ownership-heading">
+        <header class="section-heading">
+          <h2 id="ownership-heading">The kit handles payment plumbing. The product is yours</h2>
+        </header>
+        <div class="ownership-grid">
+          <article>
+            <p class="panel-kicker">What the kit gives you</p>
+            <ul class="plain-list">
+              <li>SDP and pay.sh integration</li>
+              <li>Exact money handling and stable operation keys</li>
+              <li>Preview, approval, status and evidence flows</li>
+              <li>Live starters and complete working examples</li>
+            </ul>
+          </article>
+          <article class="student-owned">
+            <p class="panel-kicker">What your team builds</p>
+            <ul class="plain-list">
+              <li>The customer and financial problem</li>
+              <li>Product experience and approval policy</li>
+              <li>Allocation, pricing, scheduling or spending rules</li>
+              <li>Market research, business model and demo story</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/nav.js"></script>
+  </body>
+</html>

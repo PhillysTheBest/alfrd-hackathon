@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Scout · Agent spending desk</title>
+    <link rel="stylesheet" href="../shared/base.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <strong>Scout</strong>
+        <small>Agent spending desk</small>
+      </div>
+      <div class="header-end">
+        <nav class="guide-links" aria-label="Guide">
+          <a href="/guide/">← Guide</a>
+          <a href="/pay-sh/">pay.sh setup</a>
+        </nav>
+        <span id="mode" class="badge"></span>
+      </div>
+    </header>
+    <main>
+      <div class="hero">
+        <p class="eyebrow">Agent spending desk</p>
+        <h1>Let your agent buy research. Keep the wallet in your hands.</h1>
+        <p class="lede">
+          Scout proposes purchases from paid services. You review each charge, approve it in the
+          terminal, then record what was really spent as evidence.
+        </p>
+        <ul class="facts">
+          <li>You approve every charge</li>
+          <li>pay.sh sandbox, no real funds</li>
+          <li>Evidence stays unverified</li>
+        </ul>
+      </div>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <div id="slip" class="slip" aria-live="polite" hidden></div>
+      <section id="track"></section>
+    </main>
+    <footer>
+      Scout is a starter product. Separate pay.sh sandbox; this page reviews and records only.
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

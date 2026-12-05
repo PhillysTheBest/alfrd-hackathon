@@ -1,0 +1,307 @@
+{
+  "home": [
+    {
+      "label": "Preview",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "Validate the terms and bind one short-lived approval to the exact payment.",
+      "firstLine": 227,
+      "code": "if (kind === 'transfer') {\n  const parsed = field(() => parseTransfer(body));\n  const prior = await existing('transfer', parsed.input.reference, parsed.terms);\n  const available = formatUnits(await balance(client, wallet));\n  const verdict = await review({ ...parsed.input, from: wallet.address, available });\n  const summary = {\n    kind,\n    ...parsed.input,\n    from: wallet.address,\n    available,\n    repeat: repeat(prior),\n    notes: verdict.notes,\n    ok: verdict.ok,\n  };\n  return verdict.ok\n    ? { preview: summary, token: approve({ kind, input: parsed.input }) }\n    : { preview: summary };\n}",
+      "highlight": [
+        5,
+        16,
+        17
+      ]
+    },
+    {
+      "label": "Execute",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "Save the intent first, then send once with the stable operation reference.",
+      "firstLine": 333,
+      "code": "if (approved.kind === 'transfer') {\n  const input = approved.input;\n  return store.exclusive('transfer', input.reference, async () => {\n    const { prior, intent } = await begin('transfer', input.reference, { ...input }, input);\n    if (prior?.status === 'accepted') return view(prior, { repeated: true });\n    const available = formatUnits(await balance(client, wallet));\n    const verdict = await review({ ...input, from: wallet.address, available });\n    if (!verdict.ok) throw new OperationError(409, verdict.notes.join(' '));\n    return view(\n      await settle(intent, async () => {\n        const sent = await sendPayment(client, wallet, input);\n        return { status: 'accepted', providerId: sent.id, result: transferResult(sent) };\n      }),\n    );\n  });\n}",
+      "highlight": [
+        4,
+        7,
+        11
+      ]
+    },
+    {
+      "label": "Verify",
+      "file": "src/solana/transactions.ts",
+      "explanation": "Inspect the chain separately from the provider response and payment attribution.",
+      "firstLine": 24,
+      "code": "export async function inspectTransaction(\n  sig: string,\n  expected?: { destination: string; amount: string; reference?: string },\n  fetcher: Fetch = fetch,\n) {\n  const txid = signature(sig);\n  const want = expected && {\n    owner: address(expected.destination),\n    amount: units(expected.amount),\n    reference: expected.reference === undefined ? null : address(expected.reference),\n  };\n  const response = await fetcher(RPC, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    redirect: 'error',\n    signal: AbortSignal.timeout(15_000),\n    body: JSON.stringify({\n      jsonrpc: '2.0',\n      id: 1,\n      method: 'getTransaction',\n      params: [\n        txid,\n        { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 0 },\n      ],\n    }),\n  });\n  if (!response.ok) throw new Error(`RPC HTTP ${response.status}`);\n  const data = record(await readJson(response));\n  if (data.error !== undefined || data.id !== 1)\n    throw new Error('RPC rejected transaction inspection');\n  if (data.result === null)\n    return { status: 'not-finalized-or-unavailable' as const, explorer: explorer(txid) };\n  const tx = record(data.result);\n  const meta = record(tx.meta);\n  const transaction = record(tx.transaction);\n  if (list(transaction.signatures)[0] !== txid || !Object.hasOwn(meta, 'err'))\n    throw new Error('Unexpected RPC transaction');\n  const status = meta.err === null ? ('finalized-success' as const) : ('finalized-failed' as const);\n  if (status === 'finalized-failed') {\n    const rejections: Rejection[] = [{ code: 'tx_failed', reason: 'Transaction failed on-chain' }];\n    return {\n      status,\n      explorer: explorer(txid),\n      ...(want && { matchesExpected: false, rejections }),\n    };\n  }\n  if (!want) return { status, explorer: explorer(txid) };\n  const message = record(transaction.message);\n  const keys = list(message.accountKeys).map((k) => address(record(k).pubkey));\n  const owned = (values: unknown, mint: (m: unknown) => boolean) =>\n    list(values ?? []).flatMap((v) => {\n      const b = record(v);\n      if (!mint(b.mint)) return [];\n      if (typeof b.owner !== 'string') throw new Error('Token owner evidence unavailable');\n      return b.owner === want.owner ? [b] : [];\n    });\n  const isUsdc = (m: unknown) => m === USDC_MINT;\n  const sum = (values: unknown) =>\n    owned(values, isUsdc).reduce<bigint>((total, b) => {\n      const amount = record(b.uiTokenAmount);\n      if (amount.decimals !== 6) throw new Error('Unexpected USDC decimals');\n      return total + rawUnits(amount.amount);\n    }, 0n);\n  const delta = sum(meta.postTokenBalances) - sum(meta.preTokenBalances);\n  const referencePresent = want.reference === null ? null : keys.includes(want.reference);\n  const recipientAccounts = new Set(\n    [...owned(meta.postTokenBalances, isUsdc), ...owned(meta.preTokenBalances, isUsdc)]\n      .map((b) => keys[b.accountIndex as number])\n      .filter((k): k is string => k !== undefined),\n  );\n  const transferInstruction = hasTransferInstruction(message, meta, recipientAccounts, want.amount);\n  const rejections: Rejection[] = [];\n  if (delta !== want.amount) {\n    if (owned(meta.postTokenBalances, () => true).length === 0)\n      rejections.push({\n        code: 'wrong_recipient',\n        reason: 'No token balance for the expected recipient',\n      });\n    else if (owned(meta.postTokenBalances, isUsdc).length === 0)\n      rejections.push({\n        code: 'wrong_mint',\n        reason: 'Recipient balance changed in a different token',\n      });\n    else\n      rejections.push({\n        code: 'wrong_amount',\n        reason: `Recipient net credit is ${formatSigned(delta)}, expected ${formatUnits(want.amount)}`,\n      });\n  }\n  if (referencePresent === false)\n    rejections.push({ code: 'wrong_reference', reason: 'Reference key is not in the transaction' });\n  if (transferInstruction === false)\n    rejections.push({\n      code: 'not_token_transfer',\n      reason: 'No SPL Token transfer of the expected amount into the recipient token account',\n    });\n  return {\n    status,\n    explorer: explorer(txid),\n    recipientNetCredit: formatSigned(delta),\n    exactNetCredit: delta === want.amount,\n    referencePresent,\n    transferInstruction,\n    matchesExpected: rejections.length === 0,\n    rejections,\n  };\n}",
+      "highlight": [
+        20,
+        23,
+        32,
+        38,
+        39
+      ]
+    }
+  ],
+  "quickstart": [
+    {
+      "label": "CLI",
+      "file": "tools/cli/quickstart.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 15,
+      "code": "await run(async () => {\n  const { args, execute } = commandLine(USAGE, 3);\n  const [ref, recipient, value] = args;\n  const reference = id(arg(ref, USAGE));\n  const destination = address(arg(recipient, USAGE));\n  const amount = demoAmount(arg(value, USAGE));\n  const c = client();\n  const wallet = await selectedWallet(c);\n  const available = await balance(c, wallet);\n  print({\n    from: wallet.address,\n    destination,\n    amount,\n    available: formatUnits(available),\n    network: 'devnet',\n  });\n  if (!approved(execute)) return;\n  if (available < units(amount)) throw new Error('Insufficient test USDC');\n  const result = await sendPayment(c, wallet, { reference, destination, amount });\n  print(result);\n  if (result.signature) print(await chainEvidence(result.signature, { destination, amount }));\n});",
+      "highlight": [
+        9,
+        17,
+        19
+      ]
+    },
+    {
+      "label": "Payment function",
+      "file": "src/payments/transfers.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 30,
+      "code": "export async function sendPayment(\n  client: Client,\n  wallet: Wallet,\n  input: { reference: string; destination: string; amount: string },\n) {\n  if (!wallet.canExecute) throw new Error('Wallet cannot execute');\n  const destination = address(input.destination);\n  const amount = demoAmount(input.amount);\n  if (destination === wallet.address) throw new Error('Choose a different recipient');\n  const body = {\n    sourceCustodyWalletId: id(wallet.custodyId),\n    destination,\n    token: USDC_MINT,\n    amount,\n    memo: id(input.reference),\n  };\n  const t = record(\n    record(\n      await client.post(\n        '/v1/payments/transfers/execute',\n        body,\n        operationKey('transfer', wallet.custodyId, input.reference),\n      ),\n    ).transfer,\n  );\n  if (\n    t.source !== wallet.address ||\n    t.destination !== destination ||\n    (t.token !== USDC_MINT && t.token !== 'USDC') ||\n    units(t.amount) !== units(amount)\n  )\n    throw new Error('Transfer response differs from request; inspect dashboard before retry');\n  return decodeTransfer(t);\n}",
+      "highlight": [
+        6,
+        8,
+        22
+      ]
+    }
+  ],
+  "approval": [
+    {
+      "label": "Preview",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 227,
+      "code": "if (kind === 'transfer') {\n  const parsed = field(() => parseTransfer(body));\n  const prior = await existing('transfer', parsed.input.reference, parsed.terms);\n  const available = formatUnits(await balance(client, wallet));\n  const verdict = await review({ ...parsed.input, from: wallet.address, available });\n  const summary = {\n    kind,\n    ...parsed.input,\n    from: wallet.address,\n    available,\n    repeat: repeat(prior),\n    notes: verdict.notes,\n    ok: verdict.ok,\n  };\n  return verdict.ok\n    ? { preview: summary, token: approve({ kind, input: parsed.input }) }\n    : { preview: summary };\n}",
+      "highlight": [
+        5,
+        16,
+        17
+      ]
+    },
+    {
+      "label": "Execute",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 333,
+      "code": "if (approved.kind === 'transfer') {\n  const input = approved.input;\n  return store.exclusive('transfer', input.reference, async () => {\n    const { prior, intent } = await begin('transfer', input.reference, { ...input }, input);\n    if (prior?.status === 'accepted') return view(prior, { repeated: true });\n    const available = formatUnits(await balance(client, wallet));\n    const verdict = await review({ ...input, from: wallet.address, available });\n    if (!verdict.ok) throw new OperationError(409, verdict.notes.join(' '));\n    return view(\n      await settle(intent, async () => {\n        const sent = await sendPayment(client, wallet, input);\n        return { status: 'accepted', providerId: sent.id, result: transferResult(sent) };\n      }),\n    );\n  });\n}",
+      "highlight": [
+        4,
+        7,
+        11
+      ]
+    },
+    {
+      "label": "Policy",
+      "file": "examples/alfrd-kit/policy.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 17,
+      "code": "export function review(request: SendRequest): Verdict | Promise<Verdict> {\n  const notes: string[] = [];\n  if (request.destination === request.from) notes.push('The recipient is this wallet.');\n  if (units(request.available) < units(request.amount))\n    notes.push('The wallet does not hold enough test USDC.');\n  return { ok: notes.length === 0, notes };\n}",
+      "highlight": [
+        3,
+        5
+      ]
+    }
+  ],
+  "readiness": [
+    {
+      "label": "Readiness",
+      "file": "examples/alfrd-kit/readiness.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 90,
+      "code": "export async function checkReadiness(client: Client | undefined, setup: Setup): Promise<Readiness> {\n  const checks: Check[] = [];\n  let visibleWallets: Readiness['visibleWallets'] = [];\n  let wallet: Readiness['wallet'] = null;\n  const result = (state: ReadinessState): Readiness => ({\n    state,\n    summary: SUMMARY[state],\n    restartRequired: RESTART_STATES.includes(state),\n    network: 'devnet',\n    wallet,\n    visibleWallets,\n    checks: [...checks, ...UNVERIFIED],\n    commands: COMMANDS[state] ?? [],\n  });\n  const step = (id: string, label: string, status: Check['status'], detail: string) =>\n    checks.push({ id, label, status, detail });\n  const skipRest = (from: string[]) => {\n    const labels: Record<string, string> = {\n      credentials: 'API key accepted by SDP',\n      wallet_selected: 'Sending wallet selected',\n      wallet_visible: 'Wallet visible to the API key',\n      wallet_executes: 'Wallet allowed to send',\n      funds: 'Test USDC available',\n    };\n    for (const id of from) step(id, labels[id] ?? id, 'skipped', 'Waiting on an earlier step.');\n  };\n\n  if (!setup.hasApiKey || !client) {\n    step(\n      'api_key',\n      'SDP_API_KEY set in .env',\n      'fail',\n      'No API key was found when the server started.',\n    );\n    step(\n      'project_id',\n      'SDP_PROJECT_ID set in .env',\n      setup.hasProjectId ? 'ok' : 'unverified',\n      'Only recipient registration and wallet creation need it.',\n    );\n    skipRest(['credentials', 'wallet_selected', 'wallet_visible', 'wallet_executes', 'funds']);\n    return result('configuration_missing');\n  }\n  step(\n    'api_key',\n    'SDP_API_KEY set in .env',\n    'ok',\n    'An API key is configured. Its value is never shown.',\n  );\n  step(\n    'project_id',\n    'SDP_PROJECT_ID set in .env',\n    setup.hasProjectId ? 'ok' : 'unverified',\n    'Only recipient registration and wallet creation need it.',\n  );\n\n  let all: Wallet[];\n  try {\n    all = await listWallets(client);\n  } catch (error) {\n    const state = failureState(error);\n    step('credentials', 'API key accepted by SDP', 'fail', SUMMARY[state]);\n    skipRest(['wallet_selected', 'wallet_visible', 'wallet_executes', 'funds']);\n    return result(state);\n  }\n  step('credentials', 'API key accepted by SDP', 'ok', 'SDP returned this key’s wallet list.');\n  visibleWallets = all.map((w) => ({ custodyId: w.custodyId, address: w.address }));\n\n  if (!setup.walletId) {\n    step(\n      'wallet_selected',\n      'SDP_WALLET_ID set in .env',\n      'fail',\n      'Choose a custodyId from the list below.',\n    );\n    skipRest(['wallet_visible', 'wallet_executes', 'funds']);\n    return result('wallet_not_selected');\n  }\n  step('wallet_selected', 'SDP_WALLET_ID set in .env', 'ok', 'A sending wallet is configured.');\n\n  const selected = all.find((w) => w.custodyId === setup.walletId);\n  if (!selected) {\n    step(\n      'wallet_visible',\n      'Wallet visible to the API key',\n      'fail',\n      'SDP_WALLET_ID matches no visible wallet. Use the custodyId, not the providerId, and select the wallet under the key’s Access.',\n    );\n    skipRest(['wallet_executes', 'funds']);\n    return result('wallet_inaccessible');\n  }\n  step(\n    'wallet_visible',\n    'Wallet visible to the API key',\n    'ok',\n    'The selected wallet is in this key’s scope.',\n  );\n\n  if (!selected.canExecute) {\n    step(\n      'wallet_executes',\n      'Wallet allowed to send',\n      'fail',\n      'SDP reports runtime execution as disabled for this wallet.',\n    );\n    skipRest(['funds']);\n    return result('wallet_execution_unavailable');\n  }\n  step(\n    'wallet_executes',\n    'Wallet allowed to send',\n    'ok',\n    'SDP reports runtime execution as allowed.',\n  );\n\n  let usdc: bigint;\n  try {\n    usdc = await balance(client, selected);\n  } catch (error) {\n    const state = failureState(error);\n    step('funds', 'Test USDC available', 'fail', 'The balance could not be read.');\n    return result(state === 'insufficient_permissions' ? 'wallet_inaccessible' : state);\n  }\n  wallet = { address: selected.address, usdc: formatUnits(usdc) };\n  if (usdc === 0n) {\n    step(\n      'funds',\n      'Test USDC available',\n      'fail',\n      'The balance is 0. Request test USDC from the Circle faucet.',\n    );\n    return result('insufficient_funds');\n  }\n  step('funds', 'Test USDC available', 'ok', `The wallet holds ${formatUnits(usdc)} test USDC.`);\n  return result('ready');\n}",
+      "highlight": [
+        59,
+        118
+      ]
+    }
+  ],
+  "payouts": [
+    {
+      "label": "Run a payout",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 349,
+      "code": "if (approved.kind === 'payout') {\n  const input = approved.input;\n  return store.exclusive('payout', input.reference, async () => {\n    const { prior, intent } = await begin('payout', input.reference, { ...input }, input);\n    if (prior?.status === 'accepted') return view(prior, { repeated: true });\n    const rows =\n      (prior?.input as unknown as Payout | undefined)?.recipients ?? input.recipients;\n    return view(\n      await settle(intent, async () => {\n        const registered = [];\n        for (const [i, row] of rows.entries())\n          registered.push({\n            ...(await registerRecipient(\n              client,\n              project(),\n              `${input.reference}-r${i + 1}`,\n              row.destination,\n            )),\n            reference: row.reference,\n            amount: row.amount,\n          });\n        const plan = preparePayout(wallet, {\n          reference: input.reference,\n          recipients: registered,\n        });\n        const batch = await executePayout(client, plan);\n        return {\n          status: 'accepted',\n          providerId: batch.id,\n          result: {\n            batchId: batch.id,\n            batchStatus: batch.status,\n            recipients: batch.recipients,\n          },\n        };\n      }),\n    );\n  });\n}",
+      "highlight": [
+        13,
+        22,
+        26
+      ]
+    },
+    {
+      "label": "executePayout",
+      "file": "src/payments/payouts.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 122,
+      "code": "export async function executePayout(client: Client, plan: PayoutPlan) {\n  await Promise.all(plan.recipients.map((r) => checkRecipient(client, r)));\n  const estimate = await estimatePayout(client, plan);\n  if (estimate.warningCount) throw new Error('Estimate contains warnings; do not execute');\n  const batch = decodeBatch(\n    await client.post(\n      `${PATH}/execute`,\n      plan.body,\n      operationKey('payout', plan.wallet.custodyId, plan.run),\n    ),\n  );\n  if (\n    batch.run !== plan.run ||\n    batch.walletId !== plan.wallet.custodyId ||\n    batch.recipients.length !== plan.recipients.length ||\n    !plan.recipients.every((expected) =>\n      batch.recipients.some(\n        (actual) =>\n          actual.reference === expected.externalId &&\n          actual.accountId === expected.counterpartyAccountId &&\n          actual.destination === expected.destination &&\n          actual.amount === expected.amount,\n      ),\n    )\n  )\n    throw new Error('Batch response differs; inspect existing run, do not resend');\n  return batch;\n}",
+      "highlight": [
+        2,
+        4,
+        9
+      ]
+    },
+    {
+      "label": "Recipient",
+      "file": "src/payments/recipients.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 16,
+      "code": "export async function registerRecipient(\n  client: Client,\n  project: string,\n  reference: string,\n  destination: string,\n): Promise<Recipient> {\n  const ref = id(reference);\n  const owner = address(destination);\n  const c = record(\n    record(\n      await client.post(\n        '/v1/counterparties',\n        { externalId: ref, entityType: 'individual', displayName: `Demo ${ref}` },\n        operationKey('contact', project, ref),\n      ),\n    ).counterparty,\n  );\n  if (c.externalId !== ref || c.status !== 'active') throw new Error('Unexpected counterparty');\n  const counterpartyId = id(c.id);\n  const a = record(\n    record(\n      await client.post(\n        `/v1/counterparties/${counterpartyId}/accounts`,\n        { accountKind: 'crypto_wallet', details: { network: 'solana', address: owner } },\n        operationKey('account', project, ref),\n      ),\n    ).account,\n  );\n  const details = record(a.details);\n  if (\n    a.counterpartyId !== counterpartyId ||\n    a.accountKind !== 'crypto_wallet' ||\n    details.network !== 'solana' ||\n    details.address !== owner\n  )\n    throw new Error('Recipient mismatch');\n  return { counterpartyId, counterpartyAccountId: id(a.id), destination: owner };\n}",
+      "highlight": [
+        14,
+        25
+      ]
+    }
+  ],
+  "invoices": [
+    {
+      "label": "Create an invoice",
+      "file": "src/payments/invoices.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 39,
+      "code": "export async function createInvoice(\n  client: Client,\n  wallet: Wallet,\n  input: { reference: string; amount: string; expiresAt: string },\n) {\n  const amount = demoAmount(input.amount);\n  const expiresAt = date(input.expiresAt);\n  if (Date.parse(expiresAt) <= Date.now()) throw new Error('Expiry must be in the future');\n  const r = record(\n    await client.post(\n      PATH,\n      { walletId: wallet.providerId, token: USDC_MINT, amount, expiresAt },\n      operationKey('invoice', wallet.custodyId, input.reference),\n    ),\n  );\n  const invoice = decodeInvoice(r);\n  if (\n    invoice.walletId !== wallet.providerId ||\n    invoice.destination !== wallet.address ||\n    invoice.amount !== amount ||\n    invoice.expiresAt === null ||\n    Date.parse(invoice.expiresAt) !== Date.parse(expiresAt)\n  )\n    throw new Error('Invoice response differs; inspect dashboard');\n  return { ...invoice, paymentUrl: paymentLink(r.publicToken) };\n}",
+      "highlight": [
+        4,
+        7,
+        8,
+        12,
+        13,
+        21,
+        22
+      ]
+    },
+    {
+      "label": "Keep the link private",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 388,
+      "code": "if (approved.kind === 'invoice') {\n  const input = approved.input;\n  return store.exclusive('invoice', input.reference, async () => {\n    const { prior, intent } = await begin(\n      'invoice',\n      input.reference,\n      { ...input },\n      { reference: input.reference, amount: input.amount },\n    );\n    if (prior?.status === 'accepted') return view(prior, { repeated: true });\n    const stored = intent.input as typeof input;\n    let paymentUrl: string | null = null;\n    const done = await settle(intent, async () => {\n      const invoice = await createInvoice(client, wallet, stored);\n      // The hosted link lets anyone pay this invoice, so it is shown once and never stored.\n      paymentUrl = invoice.paymentUrl;\n      return {\n        status: 'accepted',\n        providerId: invoice.id,\n        result: {\n          invoiceStatus: invoice.status,\n          amount: invoice.amount,\n          expiresAt: invoice.expiresAt,\n        },\n      };\n    });\n    return view(done, { paymentUrl });\n  });\n}",
+      "highlight": [
+        12,
+        16,
+        27
+      ]
+    }
+  ],
+  "subscriptions": [
+    {
+      "label": "Create",
+      "file": "src/payments/subscriptions.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 63,
+      "code": "export async function createSubscription(\n  client: Client,\n  wallet: Wallet,\n  input: { reference: string; recipient: Recipient; amount: string; periodHours: number },\n) {\n  if (!wallet.canExecute) throw new Error('Wallet cannot execute');\n  const terms = prepareSubscription(input);\n  const { recipient: r, amount } = terms;\n  if (r.destination === wallet.address) throw new Error('Choose a different recipient');\n  await checkRecipient(client, r);\n  const s = decodeSchedule(\n    await client.post(\n      PATH,\n      {\n        sourceCustodyWalletId: wallet.custodyId,\n        counterpartyId: r.counterpartyId,\n        counterpartyAccountId: r.counterpartyAccountId,\n        token: USDC_MINT,\n        amount,\n        periodHours: terms.periodHours,\n      },\n      operationKey('subscription', wallet.custodyId, terms.reference),\n    ),\n  );\n  if (\n    s.walletId !== wallet.custodyId ||\n    s.recipient.counterpartyId !== r.counterpartyId ||\n    s.recipient.counterpartyAccountId !== r.counterpartyAccountId ||\n    s.recipient.destination !== r.destination ||\n    s.amount !== amount ||\n    s.periodHours !== terms.periodHours\n  )\n    throw new Error('Subscription response differs; inspect existing schedule');\n  return s;\n}",
+      "highlight": [
+        10,
+        22
+      ]
+    },
+    {
+      "label": "Activate",
+      "file": "src/payments/subscriptions.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 103,
+      "code": "export async function activateSubscription(\n  client: Client,\n  subscriptionId: string,\n  reviewedAt: string,\n  operation: string,\n) {\n  const s = await getSubscription(client, subscriptionId);\n  if (s.status !== 'pending_activation' || s.updatedAt !== date(reviewedAt))\n    throw new Error('Review current pending terms before activation');\n  demoAmount(s.amount);\n  await checkRecipient(client, s.recipient);\n  return decodeSchedule(\n    await client.post(\n      `${PATH}/${s.id}/activate`,\n      { expectedUpdatedAt: s.updatedAt },\n      operationKey('activate', s.id, operation),\n    ),\n  );\n}",
+      "highlight": [
+        8,
+        15
+      ]
+    },
+    {
+      "label": "Cancel",
+      "file": "src/payments/subscriptions.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 152,
+      "code": "export async function cancelSubscription(\n  client: Client,\n  subscriptionId: string,\n  operation: string,\n) {\n  const s = await getSubscription(client, subscriptionId);\n  if (s.status === 'canceled') return { schedule: s, approval: s.tokenApproval ?? 'unknown' };\n  if (s.status !== 'pending_activation' && s.status !== 'active' && s.status !== 'paused')\n    throw new Error(`Schedule is ${s.status}; check its status again before cancellation`);\n  const schedule = decodeSchedule(\n    await client.post(`${PATH}/${s.id}/cancel`, undefined, operationKey('cancel', s.id, operation)),\n  );\n  return { schedule, approval: schedule.tokenApproval ?? 'unknown' };\n}",
+      "highlight": [
+        7,
+        13
+      ]
+    }
+  ],
+  "agentic": [
+    {
+      "label": "Launcher",
+      "file": "integrations/pay-sh/agentic.ts",
+      "explanation": "This excerpt is cut from the real kit source.",
+      "firstLine": 42,
+      "code": "export function createAgenticCommand(\n  runtime: AgenticRuntime,\n  agent: Agent = 'codex',\n): AgenticCommand {\n  if (!runtime.inputIsTTY || !runtime.outputIsTTY)\n    throw new Error('Run agentic payments in an interactive terminal so pay can ask for approval.');\n  refuseOverrides(runtime.env);\n  return { file: 'pay', args: ['--sandbox', agent], env: { ...runtime.env } };\n}",
+      "highlight": [
+        5,
+        8
+      ]
+    }
+  ],
+  "intent": [
+    {
+      "label": "Save first",
+      "file": "examples/alfrd-kit/operations.ts",
+      "explanation": "Create or resume the durable intent before making any external payment call.",
+      "firstLine": 183,
+      "code": "async function begin(kind: Kind, ref: string, input: Record<string, unknown>, terms: unknown) {\n  const prior = await existing(kind, ref, terms);\n  const now = stamp();\n  const stored = prior?.input ?? input;\n  const intent: Intent = {\n    schema: 1,\n    kind,\n    reference: ref,\n    inputHash: hashInput(terms),\n    input: stored,\n    status: 'submitted',\n    providerId: prior?.providerId ?? null,\n    result: prior?.result ?? null,\n    failure: null,\n    createdAt: prior?.createdAt ?? now,\n    updatedAt: now,\n  };\n  return { prior, intent: await store.write(intent) };\n}",
+      "highlight": [
+        2
+      ]
+    },
+    {
+      "label": "Canonical terms",
+      "file": "examples/alfrd-kit/intents.ts",
+      "explanation": "Canonical terms make changed retries detectable without claiming exactly-once delivery.",
+      "firstLine": 27,
+      "code": "export function canonical(value: unknown): string {\n  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;\n  if (value !== null && typeof value === 'object')\n    return `{${Object.entries(value)\n      .sort(([a], [b]) => (a < b ? -1 : 1))\n      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)\n      .join(',')}}`;\n  return JSON.stringify(value);\n}",
+      "highlight": [
+        5,
+        6,
+        8
+      ]
+    }
+  ],
+  "money": [
+    {
+      "label": "Base units",
+      "file": "src/payments/values.ts",
+      "explanation": "UI amounts stay decimal strings; payment calculations use bigint base units.",
+      "firstLine": 55,
+      "code": "export function units(v: unknown): bigint {\n  if (typeof v !== 'string' || !/^(0|[1-9]\\d{0,13})(\\.\\d{1,6})?$/.test(v))\n    throw new Error('Use a decimal USDC string with up to six decimals');\n  const [whole, fraction = ''] = v.split('.');\n  const n = BigInt(whole!) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));\n  if (n > U64_MAX) throw new Error('Amount exceeds u64');\n  return n;\n}",
+      "highlight": []
+    },
+    {
+      "label": "Display amount",
+      "file": "src/payments/values.ts",
+      "explanation": "Formatting converts validated bigint values back to exact decimal text.",
+      "firstLine": 63,
+      "code": "export function formatUnits(n: bigint): string {\n  if (n < 0n || n > U64_MAX) throw new Error('Invalid amount');\n  return `${n / 1_000_000n}.${(n % 1_000_000n).toString().padStart(6, '0')}`;\n}",
+      "highlight": [
+        3
+      ]
+    }
+  ],
+  "chainEvidence": [
+    {
+      "label": "Inspect transaction",
+      "file": "src/solana/transactions.ts",
+      "explanation": "Chain inspection checks finality and net credit without inventing attribution.",
+      "firstLine": 24,
+      "code": "export async function inspectTransaction(\n  sig: string,\n  expected?: { destination: string; amount: string; reference?: string },\n  fetcher: Fetch = fetch,\n) {\n  const txid = signature(sig);\n  const want = expected && {\n    owner: address(expected.destination),\n    amount: units(expected.amount),\n    reference: expected.reference === undefined ? null : address(expected.reference),\n  };\n  const response = await fetcher(RPC, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    redirect: 'error',\n    signal: AbortSignal.timeout(15_000),\n    body: JSON.stringify({\n      jsonrpc: '2.0',\n      id: 1,\n      method: 'getTransaction',\n      params: [\n        txid,\n        { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 0 },\n      ],\n    }),\n  });\n  if (!response.ok) throw new Error(`RPC HTTP ${response.status}`);\n  const data = record(await readJson(response));\n  if (data.error !== undefined || data.id !== 1)\n    throw new Error('RPC rejected transaction inspection');\n  if (data.result === null)\n    return { status: 'not-finalized-or-unavailable' as const, explorer: explorer(txid) };\n  const tx = record(data.result);\n  const meta = record(tx.meta);\n  const transaction = record(tx.transaction);\n  if (list(transaction.signatures)[0] !== txid || !Object.hasOwn(meta, 'err'))\n    throw new Error('Unexpected RPC transaction');\n  const status = meta.err === null ? ('finalized-success' as const) : ('finalized-failed' as const);\n  if (status === 'finalized-failed') {\n    const rejections: Rejection[] = [{ code: 'tx_failed', reason: 'Transaction failed on-chain' }];\n    return {\n      status,\n      explorer: explorer(txid),\n      ...(want && { matchesExpected: false, rejections }),\n    };\n  }\n  if (!want) return { status, explorer: explorer(txid) };\n  const message = record(transaction.message);\n  const keys = list(message.accountKeys).map((k) => address(record(k).pubkey));\n  const owned = (values: unknown, mint: (m: unknown) => boolean) =>\n    list(values ?? []).flatMap((v) => {\n      const b = record(v);\n      if (!mint(b.mint)) return [];\n      if (typeof b.owner !== 'string') throw new Error('Token owner evidence unavailable');\n      return b.owner === want.owner ? [b] : [];\n    });\n  const isUsdc = (m: unknown) => m === USDC_MINT;\n  const sum = (values: unknown) =>\n    owned(values, isUsdc).reduce<bigint>((total, b) => {\n      const amount = record(b.uiTokenAmount);\n      if (amount.decimals !== 6) throw new Error('Unexpected USDC decimals');\n      return total + rawUnits(amount.amount);\n    }, 0n);\n  const delta = sum(meta.postTokenBalances) - sum(meta.preTokenBalances);\n  const referencePresent = want.reference === null ? null : keys.includes(want.reference);\n  const recipientAccounts = new Set(\n    [...owned(meta.postTokenBalances, isUsdc), ...owned(meta.preTokenBalances, isUsdc)]\n      .map((b) => keys[b.accountIndex as number])\n      .filter((k): k is string => k !== undefined),\n  );\n  const transferInstruction = hasTransferInstruction(message, meta, recipientAccounts, want.amount);\n  const rejections: Rejection[] = [];\n  if (delta !== want.amount) {\n    if (owned(meta.postTokenBalances, () => true).length === 0)\n      rejections.push({\n        code: 'wrong_recipient',\n        reason: 'No token balance for the expected recipient',\n      });\n    else if (owned(meta.postTokenBalances, isUsdc).length === 0)\n      rejections.push({\n        code: 'wrong_mint',\n        reason: 'Recipient balance changed in a different token',\n      });\n    else\n      rejections.push({\n        code: 'wrong_amount',\n        reason: `Recipient net credit is ${formatSigned(delta)}, expected ${formatUnits(want.amount)}`,\n      });\n  }\n  if (referencePresent === false)\n    rejections.push({ code: 'wrong_reference', reason: 'Reference key is not in the transaction' });\n  if (transferInstruction === false)\n    rejections.push({\n      code: 'not_token_transfer',\n      reason: 'No SPL Token transfer of the expected amount into the recipient token account',\n    });\n  return {\n    status,\n    explorer: explorer(txid),\n    recipientNetCredit: formatSigned(delta),\n    exactNetCredit: delta === want.amount,\n    referencePresent,\n    transferInstruction,\n    matchesExpected: rejections.length === 0,\n    rejections,\n  };\n}",
+      "highlight": [
+        20,
+        23,
+        32,
+        38,
+        39
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "label": "Sanitised export",
+      "file": "examples/alfrd-kit/evidence.ts",
+      "explanation": "The export contains useful operation evidence but no credentials or private payer links.",
+      "firstLine": 68,
+      "code": "export function buildEvidence(input: {\n  walletAddress: string | null;\n  intents: Intent[];\n  imported: ImportedEvidence[];\n  generatedAt: string;\n}) {\n  return {\n    schema: 'alfrd-evidence/1',\n    generatedAt: input.generatedAt,\n    network: 'solana-devnet',\n    wallet: input.walletAddress,\n    note: 'Provider status is what SDP reported. It is not an on-chain check and not proof of who paid.',\n    operations: input.intents.map((i) => ({\n      kind: i.kind,\n      reference: i.reference,\n      status: i.status,\n      providerId: i.providerId,\n      detail: i.result,\n      ...(i.kind === 'transfer'\n        ? {\n            amount: i.input.amount,\n            destination: i.input.destination,\n            explorer: typeof i.result?.signature === 'string' ? explorer(i.result.signature) : null,\n          }\n        : {}),\n      verification: 'provider-reported',\n      updatedAt: i.updatedAt,\n    })),\n    agentic: input.imported,\n  };\n}",
+      "highlight": [
+        4,
+        13,
+        29
+      ]
+    }
+  ]
+}

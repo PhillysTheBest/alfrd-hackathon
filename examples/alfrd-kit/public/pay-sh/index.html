@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Run agentic payments through the pay.sh sandbox and build the product around them for the Alfrd hackathon."
+    />
+    <title>Agentic payments with pay.sh · Alfrd</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#top">Skip to agentic setup</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/">Home</a>
+        <div class="examples-menu guide-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="guide-panel"
+          >
+            <span>Guide</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="guide-panel" hidden>
+            <a href="/guide/"
+              ><strong>Hackathon guide</strong><small>The event, templates and schedule.</small></a
+            >
+            <a href="/guide/quickstart/"
+              ><strong>QuickStart</strong
+              ><small>Choose a track, then send your first payment.</small></a
+            >
+            <a href="/guide/build/"
+              ><strong>Using the Kit</strong><small>Prompts to get you started.</small></a
+            >
+            <a href="/guide/submissions/"
+              ><strong>Submissions</strong><small>What to hand in and how it is judged.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="rails-panel"
+            aria-current="page"
+          >
+            <span>Payment Rails</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="rails-panel" hidden>
+            <a href="/sdp/"
+              ><strong>SDP</strong><small>Set up devnet, keys and a funded wallet.</small></a
+            >
+            <a href="/pay-sh/" aria-current="page"
+              ><strong>Pay.sh</strong><small>Agentic payments in a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="examples-panel"
+          >
+            <span>Examples</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="examples-panel" hidden>
+            <a class="workspace-link" href="/template/payouts/"
+              ><strong>Payouts</strong><small>Pay several contractors in one batch.</small></a
+            >
+            <a class="workspace-link" href="/template/invoices/"
+              ><strong>Programmable payments</strong
+              ><small>Invoices and recurring payments.</small></a
+            >
+            <a class="workspace-link" href="/template/agentic/"
+              ><strong>Agentic payments</strong
+              ><small>An agent buys inside a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main class="event-guide" id="top">
+      <section class="event-hero" aria-labelledby="pay-title">
+        <div>
+          <h1 id="pay-title">Set up agentic payments</h1>
+          <p class="event-lede">
+            In the agentic track, software buys from a paid web service and a person approves every
+            charge. Payments run through the pay.sh command line in a funded sandbox. It is separate
+            from SDP: no SDP key, no SDP wallet, no real money.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="what">
+        <header>
+          <h2>What pay.sh is</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Some web services charge per request using the x402 protocol. The service answers with
+            HTTP 402 and a price. The caller pays, then asks again and gets the answer.
+            <code>pay</code> is the official pay.sh command line that does this for an agent. The
+            kit starts it as <code>pay --sandbox codex</code>, in a hosted sandbox with a temporary
+            wallet of test funds. The kit also ships a sample seller, so you can run the whole
+            purchase on your machine: <code>npm run seller</code> in one terminal,
+            <code>npm run agentic</code> in another (add <code>claude</code> to use Claude Code).
+            You need <code>pay</code> 0.17.0 and the <code>codex</code> or <code>claude</code> CLI
+            installed. The seller's receipts are unverified, and a paid call end to end has not yet
+            been confirmed. If <code>pay</code> reports not enough balance, pay.sh's balance lookup
+            timed out; wait and retry, and do not top up.
+          </p>
+          <p>
+            Do not implement x402 in your project. Your project decides what the agent may buy and
+            shows the operator what happened. <code>pay</code> makes the payment.
+          </p>
+          <table class="permission-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th>SDP (payouts, invoices)</th>
+                <th>pay.sh sandbox (agentic)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Kit code</td>
+                <td><code>src/payments/</code></td>
+                <td><code>integrations/pay-sh/agentic.ts</code></td>
+              </tr>
+              <tr>
+                <td>Network</td>
+                <td>Solana devnet</td>
+                <td>Hosted test network (Surfpool sandbox)</td>
+              </tr>
+              <tr>
+                <td>Wallet</td>
+                <td>An SDP wallet you create and fund</td>
+                <td>A temporary wallet that <code>pay</code> creates</td>
+              </tr>
+              <tr>
+                <td>Credentials</td>
+                <td><code>SDP_API_KEY</code> in <code>.env</code></td>
+                <td>None</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="event-section" id="run">
+        <header>
+          <h2>Run a payment session</h2>
+        </header>
+        <div class="event-copy">
+          <ol>
+            <li>
+              Install <code>pay</code> version <strong>0.17.0</strong> from
+              <a href="https://pay.sh/docs/toolchain/install" rel="noopener noreferrer"
+                >pay.sh install guide</a
+              >.
+            </li>
+            <li>From the repository root, in your own terminal, run:</li>
+          </ol>
+          <p class="track-command">
+            <code>npm run agentic</code>
+            <span>starts the sandbox session</span>
+          </p>
+          <ol start="3">
+            <li>
+              Read each quoted charge and approve or decline it yourself. Your IDE agent cannot do
+              this for you.
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="event-section" id="build">
+        <header>
+          <h2>What you build</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            The kit gives you the launcher and an agent review page (<code>npm run agents</code>).
+            The rest is your project:
+          </p>
+          <ul>
+            <li><strong>The task.</strong> What the agent is for and what a good purchase is.</li>
+            <li>
+              <strong>A spending policy</strong> the operator can read: which services the agent may
+              use and how much it may spend. The kit does not enforce it.
+            </li>
+            <li>
+              <strong>The approval screen.</strong> It shows a proposed purchase, its price and its
+              reason, and lets the operator say yes or no.
+            </li>
+            <li>
+              <strong>Evidence.</strong> What was bought, why, and what the operator approved.
+              Import it on the review page. It stays <strong>Unverified</strong>, because nothing
+              here can prove a sandbox transcript is real.
+            </li>
+          </ul>
+          <p>
+            To cap the agent's budget, enforce it on your server before anything is signed.
+            <strong>Reserve</strong> the price in one atomic step and refuse if it would exceed the
+            cap. <strong>Commit</strong> it when the payment settles. <strong>Release</strong> it
+            only when the payment definitely did not settle. If the outcome is unknown, keep it
+            reserved.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="reference">
+        <header>
+          <h2>Ideas for your agent</h2>
+        </header>
+        <div class="event-copy">
+          <p>Ideas worth building into your own agent:</p>
+          <ul>
+            <li>Reserve the price before signing, and refuse once the cap would be exceeded.</li>
+            <li>Check the payee, amount, token and network in the 402 before paying.</li>
+            <li>Charge only after the service delivers, not on failure.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="event-section" id="prompt">
+        <header>
+          <h2>Ask your IDE agent to help</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Give your IDE agent this prompt and fill in the brackets. You run the payment session
+            yourself with <code>npm run agentic</code>.
+          </p>
+          <pre
+            class="prompt"
+            id="agentic-build-prompt"
+            tabindex="0"
+          ><code>Read AGENTS.md and integrations/pay-sh/SKILL.md before changing anything. Keep .env closed and credentials private.
+
+Build an agentic-payments application using the Alfrd Solana Kit.
+
+Agent task: [for example: purchase the best approved market-research report]
+Customer: [for example: a founder who delegates research buying]
+Allowed providers: [for example: only the report services the operator has listed]
+Per-charge limit: [for example: 0.05 USDC in the sandbox]
+Aggregate budget: [for example: 0.20 USDC for the task]
+Decision rule: [for example: buy only when the report matches the task and the price is within both limits]
+
+Start from templates/agentic/ and templates/shared/. Reuse integrations/pay-sh/agentic.ts and the official pay.sh CLI in its funded pay.sh sandbox and the sample seller (npm run seller).
+
+Build the task interface, provider allowlist, spending-policy explanation, approval screen and evidence presentation. The operator runs npm run agentic in an interactive terminal and approves every individual charge there.
+
+Enforce the budget on the server before anything is signed: reserve the price, commit it when the payment settles, release it when the payment definitely did not settle, and keep it reserved when the outcome is unknown. Label imported evidence unverified and identify it as pay.sh sandbox evidence, separate from SDP devnet evidence. For each result, say which guarantee it gives: provider status, on-chain success or payment attribution.
+
+Keep the application small and framework-free. Make the live evidence flow work first. Run formatting, typecheck and tests when finished.</code></pre>
+          <button type="button" class="prompt-copy" data-copy-target="agentic-build-prompt">
+            Copy agentic prompt
+          </button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/nav.js"></script>
+    <script type="module" src="/guide/page.js"></script>
+  </body>
+</html>

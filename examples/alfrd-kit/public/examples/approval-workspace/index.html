@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Configure, review, approve and track a test-USDC payment, one deliberate step at a time."
+    />
+    <title>Alfrd Kit · Alfrd</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#top">Skip to approval workspace</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/">Home</a>
+        <div class="examples-menu guide-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="guide-panel"
+          >
+            <span>Guide</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="guide-panel" hidden>
+            <a href="/guide/"
+              ><strong>Hackathon guide</strong><small>The event, templates and schedule.</small></a
+            >
+            <a href="/guide/quickstart/"
+              ><strong>QuickStart</strong
+              ><small>Choose a track, then send your first payment.</small></a
+            >
+            <a href="/guide/build/"
+              ><strong>Using the Kit</strong><small>Prompts to get you started.</small></a
+            >
+            <a href="/guide/submissions/"
+              ><strong>Submissions</strong><small>What to hand in and how it is judged.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="rails-panel"
+          >
+            <span>Payment Rails</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="rails-panel" hidden>
+            <a href="/sdp/"
+              ><strong>SDP</strong><small>Set up devnet, keys and a funded wallet.</small></a
+            >
+            <a href="/pay-sh/"
+              ><strong>Pay.sh</strong><small>Agentic payments in a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="examples-panel"
+          >
+            <span>Examples</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="examples-panel" hidden>
+            <a class="workspace-link" href="/template/payouts/"
+              ><strong>Payouts</strong><small>Pay several contractors in one batch.</small></a
+            >
+            <a class="workspace-link" href="/template/invoices/"
+              ><strong>Programmable payments</strong
+              ><small>Invoices and recurring payments.</small></a
+            >
+            <a class="workspace-link" href="/template/agentic/"
+              ><strong>Agentic payments</strong
+              ><small>An agent buys inside a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main id="top" class="example-page">
+      <section class="workspace" id="workspace" aria-labelledby="workspace-heading">
+        <div class="workspace-head">
+          <div>
+            <h2 id="workspace-heading">Approval workspace</h2>
+          </div>
+        </div>
+
+        <section id="readiness" class="readiness" aria-live="polite" hidden></section>
+
+        <div class="desk-grid">
+          <aside class="wallet-panel" aria-labelledby="wallet-heading">
+            <p class="panel-kicker" id="wallet-heading">Source wallet</p>
+            <div class="balance"><span id="balance">—</span><small>USDC</small></div>
+            <dl>
+              <div>
+                <dt>Network</dt>
+                <dd>Solana devnet</dd>
+              </div>
+              <div>
+                <dt>Asset</dt>
+                <dd>Test USDC</dd>
+              </div>
+              <div>
+                <dt>Readiness</dt>
+                <dd id="ready-state">Checking…</dd>
+              </div>
+              <div>
+                <dt>Address</dt>
+                <dd id="address" class="mono">Loading…</dd>
+              </div>
+            </dl>
+          </aside>
+
+          <div class="send-panel">
+            <div class="panel-title">
+              <p class="panel-kicker">New operation</p>
+              <span>Preview required</span>
+            </div>
+            <form id="send" autocomplete="off" novalidate>
+              <label
+                ><span>Reference</span
+                ><input name="reference" value="demo-001" spellcheck="false" required /><small
+                  >Reuse the same reference when retrying. A new reference can create a new
+                  payment.</small
+                ></label
+              >
+              <label
+                ><span>Recipient address</span
+                ><input
+                  name="destination"
+                  class="mono"
+                  spellcheck="false"
+                  placeholder="Solana address"
+                  required
+              /></label>
+              <label
+                ><span>Amount</span>
+                <div class="amount-field">
+                  <input
+                    name="amount"
+                    value="0.10"
+                    inputmode="decimal"
+                    spellcheck="false"
+                    required
+                  /><span>USDC</span>
+                </div></label
+              >
+              <button type="submit" id="check" class="check-button">
+                <span>Review payment</span><span aria-hidden="true">↗</span>
+              </button>
+            </form>
+            <div id="slip" class="slip" hidden aria-live="polite"></div>
+            <div id="notice" class="notice" role="status" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="operations" aria-labelledby="recent-heading">
+        <div class="operations-head">
+          <h2 id="recent-heading">Recent operations</h2>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Reference</th>
+                <th scope="col">Recipient</th>
+                <th scope="col" class="num">Amount</th>
+                <th scope="col">Status</th>
+                <th scope="col"><span class="visually-hidden">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="ops">
+              <tr>
+                <td class="empty" colspan="5">Loading saved payments…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="operations" aria-labelledby="impl-heading">
+        <div class="operations-head">
+          <h2 id="impl-heading">How approval works</h2>
+        </div>
+        <p>
+          Preview issues an approval token bound to the exact reference, recipient and amount. It
+          expires after five minutes and works once. Execute revalidates the policy, saves the
+          intent, then sends.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="/nav.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

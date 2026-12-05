@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Set up a Solana Developer Platform devnet workspace, wallet and API key for the Alfrd hackathon."
+    />
+    <title>Set up SDP · Alfrd</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#top">Skip to setup</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/">Home</a>
+        <div class="examples-menu guide-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="guide-panel"
+          >
+            <span>Guide</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="guide-panel" hidden>
+            <a href="/guide/"
+              ><strong>Hackathon guide</strong><small>The event, templates and schedule.</small></a
+            >
+            <a href="/guide/quickstart/"
+              ><strong>QuickStart</strong
+              ><small>Choose a track, then send your first payment.</small></a
+            >
+            <a href="/guide/build/"
+              ><strong>Using the Kit</strong><small>Prompts to get you started.</small></a
+            >
+            <a href="/guide/submissions/"
+              ><strong>Submissions</strong><small>What to hand in and how it is judged.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="rails-panel"
+            aria-current="page"
+          >
+            <span>Payment Rails</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="rails-panel" hidden>
+            <a href="/sdp/" aria-current="page"
+              ><strong>SDP</strong><small>Set up devnet, keys and a funded wallet.</small></a
+            >
+            <a href="/pay-sh/"
+              ><strong>Pay.sh</strong><small>Agentic payments in a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="examples-panel"
+          >
+            <span>Examples</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="examples-panel" hidden>
+            <a class="workspace-link" href="/template/payouts/"
+              ><strong>Payouts</strong><small>Pay several contractors in one batch.</small></a
+            >
+            <a class="workspace-link" href="/template/invoices/"
+              ><strong>Programmable payments</strong
+              ><small>Invoices and recurring payments.</small></a
+            >
+            <a class="workspace-link" href="/template/agentic/"
+              ><strong>Agentic payments</strong
+              ><small>An agent buys inside a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main class="event-guide" id="top">
+      <section class="event-hero" aria-labelledby="sdp-title">
+        <div>
+          <h1 id="sdp-title">Set up your payment rails</h1>
+          <p class="event-lede">
+            The payouts and invoices challenges send test USDC through the Solana Developer Platform
+            (SDP). It holds your wallet, signs payments and tracks them. Setup takes about ten
+            minutes and uses test funds throughout. Complete it before the event.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="concepts">
+        <header>
+          <h2>How SDP works</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Solana Developer Platform (SDP) is a hosted API for stablecoin payments that creates and
+            operates managed wallets, signs transfers and tracks their status, so your code never
+            holds a private key. It was created so teams can build payment products without having
+            to operate wallet custody, transaction signing, fee funding and transfer-tracking
+            infrastructure themselves.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="create-wallet">
+        <header>
+          <h2>Create your wallet</h2>
+        </header>
+        <div class="event-copy">
+          <h3>1. Open the dashboard</h3>
+          <p>
+            Go to <a href="https://platform-devnet.solana.com">platform-devnet.solana.com</a>, the
+            devnet sandbox, and choose <strong>Dashboard</strong>.
+          </p>
+          <figure class="sdp-shot">
+            <img
+              src="/assets/sdp-landing.png"
+              alt="The Solana Developer Platform home page with Dashboard and Read the docs buttons"
+            />
+          </figure>
+          <p>Sign in with Google, an email address or a passkey.</p>
+          <figure class="sdp-shot sdp-shot-narrow">
+            <img
+              src="/assets/sdp-sign-in.png"
+              alt="The Solana Developer Platform sign-in form with Continue with Google, email and passkey options"
+            />
+          </figure>
+          <p>
+            Check that the workspace badge in the top left says <strong>Sandbox</strong>. Everything
+            you create there uses devnet and test funds. <strong>Wallets</strong> and
+            <strong>API keys</strong> are in the left menu.
+          </p>
+          <figure class="sdp-shot sdp-shot-narrow">
+            <img
+              src="/assets/sdp-workspace.png"
+              alt="The dashboard menu for a Sandbox workspace listing Overview, Wallets, Payments, Markets, API keys and Integrations"
+            />
+          </figure>
+
+          <h3>2. Create an API key</h3>
+          <p>
+            Open <strong>API keys</strong> and choose <strong>New API key</strong>. Name it for your
+            team and leave access on all wallets, so the wallet you create next is included. The
+            secret is shown <strong>once</strong>, so keep it on screen until you have pasted it
+            into <code>.env</code> in the next step. It stays on your machine: never paste it into a
+            chat, a prompt, a screenshot or Git.
+          </p>
+          <figure class="sdp-shot">
+            <img
+              src="/assets/sdp-api-keys.png"
+              alt="The API keys page with a New API key button and a note that new key secrets are shown once"
+            />
+          </figure>
+
+          <h3>3. Fill in your .env file</h3>
+          <p>
+            <code>.env</code> is the one file that holds your settings. The Payouts and Invoices
+            starters, the example server and the setup commands all read it. Create it from the
+            template, then open it in your editor and fill it in yourself:
+          </p>
+          <p class="track-command">
+            <code>cp .env.example .env</code>
+            <span>on Windows: copy .env.example .env</span>
+          </p>
+          <table class="permission-table">
+            <thead>
+              <tr>
+                <th>Setting</th>
+                <th>What it is</th>
+                <th>Where it comes from</th>
+                <th>Needed for</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>SDP_API_KEY</code></td>
+                <td>Your secret key. It starts with <code>sf_</code>.</td>
+                <td>The key you made in step 2.</td>
+                <td>Payouts, invoices and the setup commands.</td>
+              </tr>
+              <tr>
+                <td><code>SDP_PROJECT_ID</code></td>
+                <td>
+                  A short name for your project, such as <code>my-team</code>. It stays on your
+                  machine and is never sent to SDP.
+                </td>
+                <td>You choose it. It is already filled in.</td>
+                <td>Payouts and standing orders.</td>
+              </tr>
+              <tr>
+                <td><code>SDP_WALLET_ID</code></td>
+                <td>
+                  The custody ID of your wallet: the ID SDP gives it. It starts with
+                  <code>cwlt_</code>.
+                </td>
+                <td>Step 6, once the wallet exists.</td>
+                <td>Sending and receiving any payment.</td>
+              </tr>
+              <tr>
+                <td><code>WEB_PORT</code></td>
+                <td>The port of the local server. The default is 8787.</td>
+                <td>Optional. Remove the <code>#</code> to use it.</td>
+                <td>Only if 8787 is taken.</td>
+              </tr>
+              <tr>
+                <td><code>ALFRD_NO_BROWSER</code></td>
+                <td>Set to <code>1</code> to stop a browser tab opening at start-up.</td>
+                <td>Optional.</td>
+                <td>Nothing.</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            Save the file. The starters read <code>.env</code> only when they start, so after every
+            change stop the server with Ctrl+C and run the same <code>npm run</code> command again.
+            Agentic teams do not need any of these settings.
+          </p>
+
+          <h3>4. Have your IDE agent create the wallet</h3>
+          <p>
+            Open this repository in your IDE and give your coding agent the prompt below. It
+            previews first. Approve the <code>--execute</code> step when it asks.
+          </p>
+          <pre class="prompt" id="wallet-agent-prompt">
+Create my SDP sandbox wallet. Never open, print or search .env.
+1. Run: npm run setup -- check
+2. Run the preview: npm run setup -- wallet privy my-team-wallet
+3. Show me the preview and wait for my approval.
+4. After I approve, run it again with --execute.
+5. Run npm run setup -- check again and show me the wallet's custody ID, address and USDC balance.
+This creates one devnet wallet and moves no funds. Do not run anything else.</pre>
+          <p class="track-command">
+            <code>npm run setup -- wallet privy my-team-wallet --execute</code>
+            <span>the command the agent runs</span>
+          </p>
+
+          <h3>5. Fund the wallet with devnet USDC and SOL</h3>
+          <p>
+            A new wallet is empty, and SDP can only send what the wallet holds. Payouts, transfers
+            and standing orders fail until it has test USDC. Test USDC is free and has no real
+            value.
+          </p>
+          <p>
+            Open <a href="https://faucet.circle.com">faucet.circle.com</a>, Circle's testnet faucet.
+            Choose <strong>USDC</strong>, set the network to <strong>Solana Devnet</strong>, paste
+            your wallet address, and send. The address is the one the agent printed, and it is also
+            shown on the dashboard's <strong>Wallets</strong> page.
+          </p>
+          <figure class="sdp-shot">
+            <img
+              src="/assets/sdp-faucet.png"
+              alt="Circle's testnet faucet with USDC selected, Solana Devnet as the network, a wallet address entered and a Send 20 USDC button"
+            />
+          </figure>
+          <p>
+            The faucet sends 20 USDC and allows one request per token and network every 2 hours. Ask
+            once, and agree as a team how you will spend it. Pick <strong>Solana Devnet</strong>,
+            not another network, or the USDC will go to a chain SDP does not read. This kit counts
+            only devnet USDC.
+          </p>
+          <p>
+            <strong>Then add SOL.</strong> The wallet also needs a little SOL. Standing orders sign
+            an on-chain approval, and that step fails with <code>TRANSACTION_FAILED</code> while the
+            wallet holds 0 SOL. Open <a href="https://faucet.solana.com">faucet.solana.com</a>,
+            choose <strong>Devnet</strong>, paste the same wallet address and request 1 SOL.
+          </p>
+
+          <h3>6. Check the wallet and finish your .env</h3>
+          <p>
+            Open <strong>Wallets</strong>. Your wallet should be listed in the Sandbox workspace
+            with the same address the agent printed. Ask the agent to run
+            <code>npm run setup -- check</code> again. The USDC balance should show 20 and the SOL
+            balance 1 once the faucet transfers land.
+          </p>
+          <p>
+            Put the wallet's <strong>custody ID</strong> (it starts with <code>cwlt_</code>) in
+            <code>.env</code> as <code>SDP_WALLET_ID</code>, save, and restart the server. Edit
+            <code>.env</code> yourself rather than asking the agent to. The provider wallet ID is a
+            different value and will not work. Then run <code>npm run setup -- check</code>. You are
+            ready when the last line starts with <code>Next: Ready</code>.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="use-wallet">
+        <header>
+          <h2>Use the wallet in your example</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            With <code>SDP_WALLET_ID</code> set and the wallet funded, your server can send from it
+            through <code>src/payments/</code>. The browser never sees the key. Give your agent this
+            prompt, then add your own product idea.
+          </p>
+          <pre class="prompt" id="wallet-use-prompt">
+My SDP sandbox wallet exists and SDP_WALLET_ID is set in .env. Never open, print or search .env; use npm run setup -- check to confirm.
+Make my example send its payments from that wallet.
+- Reuse the helpers in src/payments/ (client.ts, wallets.ts and the module for my track). Do not write new SDP calls or call SDP from the browser.
+- Keep the API key server-side only.
+- Show a preview and ask me before any step that moves test USDC.
+- Keep one operation ID per payment and reuse it on retries. Never create a replacement payment while an outcome is unknown.
+- Keep decimal strings in the UI and bigint base units on the server. No floating point for amounts.
+- Show processing, confirmed, finalized and failed as separate states. Only finalized is irreversible.
+First read the code and tell me your plan. Do not change anything yet.</pre>
+          <p>What the wallet gives you, by track:</p>
+          <ul>
+            <li>
+              <strong>Payouts.</strong> <code>payouts.ts</code> and <code>recipients.ts</code> send
+              one batch to many registered recipients, with a result for each.
+            </li>
+            <li>
+              <strong>Programmable payments.</strong> <code>invoices.ts</code> creates a payer link
+              that you keep private; <code>subscriptions.ts</code> sets up a recurring payment.
+              Cancel demo subscriptions when you finish.
+            </li>
+            <li>
+              <strong>Any track.</strong> <code>transfers.ts</code> sends one payment and
+              <code>wallets.ts</code> reads the balance. <code>npm run quickstart</code> runs a
+              first payment as a preview.
+            </li>
+          </ul>
+          <p>
+            The starters send from your wallet, so finish setup first. Agentic teams use the pay.sh
+            sandbox instead; it never calls SDP. Check every result yourself: provider status can
+            lag the chain.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="wallets">
+        <header>
+          <h2>One wallet or several?</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            <strong>Start with one.</strong> One wallet is your team's business account. Payouts and
+            subscription payments go <em>out</em> of it, and invoices are paid <em>in</em> to it.
+            The example server loads it from <code>SDP_WALLET_ID</code> and uses it for everything,
+            so one wallet is all most projects need. It also caps your risk: SDP can only send what
+            the wallet holds.
+          </p>
+          <p>
+            <strong>Recipients and payers are not wallets you create.</strong> They are addresses
+            you register or share a link with. You only create a wallet for money that your product
+            itself holds or sends.
+          </p>
+          <p>Add a second wallet when your product needs to keep money apart. Common cases:</p>
+          <ul>
+            <li>
+              <strong>A customer to pay your invoice.</strong> An invoice pays into your wallet, so
+              a payer needs their own funded wallet. A second wallet can play the customer in a
+              demo. Check that SDP's hosted payment link accepts it before you rely on that.
+            </li>
+            <li>
+              <strong>A marketplace or checkout.</strong> Buyers pay invoices into a collection
+              wallet, and payouts to sellers go out from a separate payout wallet. Revenue and
+              spending never mix.
+            </li>
+            <li>
+              <strong>Payroll or contractor pay.</strong> A treasury wallet holds the reserve, and a
+              smaller operating wallet runs each batch. A bug can only spend the small balance.
+            </li>
+            <li>
+              <strong>Budgets per team, project or customer.</strong> Each gets its own wallet and
+              limit, and the product shows the balance and history for each.
+            </li>
+            <li>
+              <strong>Escrow-style flows.</strong> Funds wait in one wallet until a condition is
+              met, then move to another.
+            </li>
+          </ul>
+          <p>
+            <strong>How to add one.</strong> Run the same create command with a different reference,
+            fund the new address from both faucets (Circle allows one request per token and network
+            every 2 hours, so plan for it), and keep each custody ID under its own name. The example
+            server and the starters read only one <code>SDP_WALLET_ID</code>. A second wallet is
+            something your team builds into its own server. The payment helpers already take the
+            wallet as an argument, so this is a small change. Give your agent this prompt:
+          </p>
+          <pre class="prompt" id="wallet-multi-prompt">
+My project uses two SDP sandbox wallets with different roles: COLLECTION (receives invoice payments) and PAYOUT (sends payouts). Never open, print or search .env.
+- Read each wallet's custody ID from its own setting in .env (I will add them myself) and load each with getWallet at server startup.
+- Pass the right wallet to each src/payments/ helper for the operation. Never let the browser choose a wallet ID.
+- Check that the custody ID is not the provider wallet ID, and fail with a clear message if a wallet is missing.
+- Show the wallet role and address in every preview, and ask me before any step that moves test USDC.
+- Keep operation IDs per wallet and per payment, and never create a replacement payment while an outcome is unknown.
+First read the code and tell me your plan. Do not change anything yet.</pre>
+          <p>
+            Create each wallet with the prompt in step 4 with a different reference such as
+            <code>my-team-collection</code> and <code>my-team-payout</code>. Use a key whose access
+            includes every wallet your server needs. For your own product, a separate wallet-scoped
+            key per wallet is safer.
+          </p>
+        </div>
+      </section>
+
+      <section class="event-section" id="track-flows">
+        <header>
+          <h2>How each track works end to end</h2>
+        </header>
+        <div class="event-copy track-flows">
+          <article class="track-flow">
+            <h3>Payouts</h3>
+            <p>
+              Define the recipients and exact amounts, then preview the full batch. An operator
+              explicitly approves it before this state-changing demo sends test USDC through SDP
+              devnet; the product then verifies recipient-level results, including finalized
+              transfers and any partial failure.
+            </p>
+            <p class="sdp-role">
+              <strong>Where SDP fits.</strong> SDP is the payment engine. Each recipient is
+              registered with SDP as a counterparty with a Solana wallet account
+              (<code>recipients.ts</code>). SDP estimates the whole batch, then
+              <code>payouts.ts</code> sends it as one transfer batch from your SDP wallet, and your
+              wallet provider signs it. SDP splits the batch into Solana transactions, and reading
+              the batch back returns a result for each recipient. Your product decides who is paid
+              and how much.
+            </p>
+          </article>
+
+          <article class="track-flow">
+            <h3>Programmable payments</h3>
+            <p>
+              Define an invoice or recurring schedule and preview its terms, then require explicit
+              operator approval before creating or activating it. Share the private invoice link
+              with the payer; when a scheduled collection becomes due, preview it and require
+              operator approval again. SDP devnet then executes the transfer, and the product
+              verifies that the linked payment reaches finalized status.
+            </p>
+            <p class="sdp-role">
+              <strong>Where SDP fits.</strong> SDP holds the payment state for both halves. An
+              <strong>invoice</strong> is an SDP payment request (<code>invoices.ts</code>): the
+              payer sends test USDC <em>to</em> your SDP wallet through a private hosted link, and
+              you read the request's status. A <strong>subscription</strong> is an SDP recurring
+              payment (<code>subscriptions.ts</code>) that moves USDC <em>out of</em> your wallet to
+              a registered recipient. You create it, activate it, trigger each due collection and
+              cancel it when you finish. Your product owns the pricing, schedule rules and the payer
+              experience.
+            </p>
+          </article>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/nav.js"></script>
+  </body>
+</html>

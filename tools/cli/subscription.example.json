@@ -1,0 +1,10 @@
+{
+  "reference": "membership-001",
+  "recipient": {
+    "counterpartyId": "REPLACE",
+    "counterpartyAccountId": "REPLACE",
+    "destination": "REPLACE"
+  },
+  "amount": "0.10",
+  "periodHours": 24
+}

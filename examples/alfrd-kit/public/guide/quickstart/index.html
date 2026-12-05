@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="The three tracks, and how to send your first test USDC payment."
+    />
+    <title>QuickStart · Alfrd</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#top">Skip to QuickStart</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/">Home</a>
+        <div class="examples-menu guide-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="guide-panel"
+            aria-current="page"
+          >
+            <span>Guide</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="guide-panel" hidden>
+            <a href="/guide/"
+              ><strong>Hackathon guide</strong><small>The event, templates and schedule.</small></a
+            >
+            <a href="/guide/quickstart/" aria-current="page"
+              ><strong>QuickStart</strong
+              ><small>Choose a track, then send your first payment.</small></a
+            >
+            <a href="/guide/build/"
+              ><strong>Using the Kit</strong><small>Prompts to get you started.</small></a
+            >
+            <a href="/guide/submissions/"
+              ><strong>Submissions</strong><small>What to hand in and how it is judged.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="rails-panel"
+          >
+            <span>Payment Rails</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="rails-panel" hidden>
+            <a href="/sdp/"
+              ><strong>SDP</strong><small>Set up devnet, keys and a funded wallet.</small></a
+            >
+            <a href="/pay-sh/"
+              ><strong>Pay.sh</strong><small>Agentic payments in a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="examples-panel"
+          >
+            <span>Examples</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="examples-panel" hidden>
+            <a class="workspace-link" href="/template/payouts/"
+              ><strong>Payouts</strong><small>Pay several contractors in one batch.</small></a
+            >
+            <a class="workspace-link" href="/template/invoices/"
+              ><strong>Programmable payments</strong
+              ><small>Invoices and recurring payments.</small></a
+            >
+            <a class="workspace-link" href="/template/agentic/"
+              ><strong>Agentic payments</strong
+              ><small>An agent buys inside a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main class="event-guide" id="top">
+      <section class="event-hero" aria-labelledby="event-title">
+        <div>
+          <h1 id="event-title">Choose your track</h1>
+        </div>
+      </section>
+
+      <section class="event-section" id="payouts">
+        <header>
+          <h2>Payouts</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Build solutions for payroll, revenue sharing, remittances and multi-recipient payments.
+            Think of a studio paying its contractors, a platform splitting revenue between creators,
+            or a business sending money home on behalf of workers: one approved run that pays many
+            people.
+          </p>
+          <p>
+            The kit registers each recipient, checks it again before sending, estimates the batch
+            and executes it under one run reference. It reports every recipient's outcome on its
+            own, so one failure never means rerunning the whole batch. Who is paid, how much, and
+            the rule that decides it are yours to design.
+          </p>
+          <p><a href="/template/payouts/">Open the payouts starter</a></p>
+        </div>
+      </section>
+
+      <section class="event-section" id="invoices">
+        <header>
+          <h2>Programmable payments</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Develop intelligent invoicing, subscriptions, recurring payments and conditional payment
+            workflows. Think of invoices that are only payable under agreed terms, subscriptions
+            that adapt to usage, or payments that release when a condition is met.
+          </p>
+          <p>
+            The kit creates invoices and recurring schedules and reads their status. A payment link
+            is private to the payer and is never stored or logged. The pricing, the schedule, the
+            conditions and the notifications are yours to design, and demo subscriptions should
+            always be cancelled when you finish.
+          </p>
+          <p><a href="/template/invoices/">Open the programmable payments starter</a></p>
+        </div>
+      </section>
+
+      <section class="event-section" id="agentic">
+        <header>
+          <h2>Agentic payments</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Enable AI agents to purchase services, access paid APIs and manage spending using pay.sh
+            and x402. Think of a research agent that buys data, a procurement agent that pays for
+            software, or any agent that must stay inside a budget someone else set.
+          </p>
+          <p>
+            The kit launches the official pay.sh CLI in its funded sandbox, where an operator
+            approves every charge. That sandbox wallet and network are separate from SDP, and any
+            evidence it produces is unverified. The agent's task, its provider allowlist and its
+            spending policy are yours to design.
+          </p>
+          <p><a href="/template/agentic/">Open the agentic starter</a></p>
+        </div>
+      </section>
+      <section class="event-section" id="submission">
+        <header>
+          <h2>What done looks like</h2>
+        </header>
+        <div class="event-copy">
+          <ul class="done-list">
+            <li>A working demo on devnet.</li>
+            <li>A repository with a README.</li>
+            <li>A transaction anyone can inspect on an explorer.</li>
+            <li>
+              A Loom or YouTube walkthrough, or a document that explains the product. It also helps
+              the judges.
+            </li>
+            <li>
+              A frontend that is intuitive and relevant to your product. The track templates are
+              provided as a starting point and are expected to be adapted to what you build.
+            </li>
+          </ul>
+          <p>
+            Show the financial problem, who the product serves, the working flow, reproducible
+            setup, what your team added and why it could be commercially useful. Agentic teams using
+            sandbox-only evidence should confirm the public devnet requirement with the judges.
+          </p>
+        </div>
+      </section>
+      <section class="event-section" id="judging">
+        <header>
+          <h2>What makes a winning submission?</h2>
+        </header>
+        <div class="event-copy">
+          <dl class="judging-list">
+            <div>
+              <dt>Real-world importance</dt>
+              <dd>Solves a problem people actually have, with meaningful impact.</dd>
+            </div>
+            <div>
+              <dt>Quality of prototype</dt>
+              <dd>Works end to end, and the demo holds up under scrutiny.</dd>
+            </div>
+            <div>
+              <dt>Originality</dt>
+              <dd>A fresh idea or a novel take on an existing one.</dd>
+            </div>
+            <div>
+              <dt>Technical and research depth</dt>
+              <dd>Rigour of the engineering and the thinking behind it.</dd>
+            </div>
+            <div>
+              <dt>Commercial or deployment potential</dt>
+              <dd>A credible path to users, revenue or live deployment.</dd>
+            </div>
+          </dl>
+          <p>
+            The judges review every submission. Research, financial ideas, implementation quality
+            and commercial potential set winners apart.
+          </p>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/nav.js"></script>
+    <script type="module" src="/guide/page.js"></script>
+  </body>
+</html>

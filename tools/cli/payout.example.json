@@ -1,0 +1,19 @@
+{
+  "reference": "payroll-001",
+  "recipients": [
+    {
+      "reference": "worker-1",
+      "counterpartyId": "REPLACE",
+      "counterpartyAccountId": "REPLACE",
+      "destination": "REPLACE",
+      "amount": "0.10"
+    },
+    {
+      "reference": "worker-2",
+      "counterpartyId": "REPLACE",
+      "counterpartyAccountId": "REPLACE",
+      "destination": "REPLACE",
+      "amount": "0.20"
+    }
+  ]
+}

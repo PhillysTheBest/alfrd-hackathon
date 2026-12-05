@@ -1,0 +1,44 @@
+{
+  "name": "alfrd-solana-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "setup": "node --env-file-if-exists=.env tools/cli/setup.ts",
+    "quickstart": "node --env-file-if-exists=.env tools/cli/quickstart.ts",
+    "guide": "node --env-file-if-exists=.env examples/alfrd-kit/server.ts guide",
+    "guide:dev": "node --watch --env-file-if-exists=.env examples/alfrd-kit/server.ts guide --dev",
+    "payouts": "node --env-file-if-exists=.env examples/alfrd-kit/server.ts payouts",
+    "payments": "node --env-file-if-exists=.env examples/alfrd-kit/server.ts payments",
+    "agents": "node --env-file-if-exists=.env examples/alfrd-kit/server.ts agents",
+    "payouts:cli": "node --env-file-if-exists=.env tools/cli/payouts.ts",
+    "invoice": "node --env-file-if-exists=.env tools/cli/invoice.ts",
+    "subscription": "node --env-file-if-exists=.env tools/cli/subscription.ts",
+    "web": "node --env-file-if-exists=.env examples/alfrd-kit/server.ts",
+    "agentic": "node integrations/pay-sh/agentic.ts",
+    "seller": "node integrations/pay-sh/seller.ts",
+    "inspect": "node --env-file-if-exists=.env tools/cli/inspect.ts",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "test:coverage": "node --test --experimental-test-coverage \"tests/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "build:code": "node tools/build-code-views.ts",
+    "build:editor": "esbuild examples/alfrd-kit/editor-src/code-view.js --bundle --minify --format=esm --target=es2022 --outfile=examples/alfrd-kit/public/code-view.js",
+    "build:web": "npm run build:code && npm run build:editor"
+  },
+  "devDependencies": {
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@types/node": "22.20.7",
+    "codemirror": "6.0.2",
+    "esbuild": "0.25.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Participant guide for Alfrd's Payments & Money Movement hackathon track."
+    />
+    <title>Hackathon Guide · Alfrd</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#top">Skip to guide</a>
+    <header class="site-header">
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a class="nav-link" href="/">Home</a>
+        <div class="examples-menu guide-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="guide-panel"
+            aria-current="page"
+          >
+            <span>Guide</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="guide-panel" hidden>
+            <a href="/guide/" aria-current="page"
+              ><strong>Hackathon guide</strong><small>The event, templates and schedule.</small></a
+            >
+            <a href="/guide/quickstart/"
+              ><strong>QuickStart</strong
+              ><small>Choose a track, then send your first payment.</small></a
+            >
+            <a href="/guide/build/"
+              ><strong>Using the Kit</strong><small>Prompts to get you started.</small></a
+            >
+            <a href="/guide/submissions/"
+              ><strong>Submissions</strong><small>What to hand in and how it is judged.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="rails-panel"
+          >
+            <span>Payment Rails</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="rails-panel" hidden>
+            <a href="/sdp/"
+              ><strong>SDP</strong><small>Set up devnet, keys and a funded wallet.</small></a
+            >
+            <a href="/pay-sh/"
+              ><strong>Pay.sh</strong><small>Agentic payments in a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+        <div class="examples-menu">
+          <button
+            class="examples-trigger"
+            type="button"
+            aria-expanded="false"
+            aria-controls="examples-panel"
+          >
+            <span>Examples</span><span class="menu-mark" aria-hidden="true">+</span>
+          </button>
+          <div class="examples-panel" id="examples-panel" hidden>
+            <a class="workspace-link" href="/template/payouts/"
+              ><strong>Payouts</strong><small>Pay several contractors in one batch.</small></a
+            >
+            <a class="workspace-link" href="/template/invoices/"
+              ><strong>Programmable payments</strong
+              ><small>Invoices and recurring payments.</small></a
+            >
+            <a class="workspace-link" href="/template/agentic/"
+              ><strong>Agentic payments</strong
+              ><small>An agent buys inside a funded sandbox.</small></a
+            >
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main class="event-guide" id="top">
+      <section class="event-hero" aria-labelledby="event-title">
+        <div>
+          <h1 id="event-title">Build the future<br />of stablecoins</h1>
+          <p class="event-subtitle">Payments &amp; Money Movement</p>
+          <p class="event-lede">
+            Build a financial product that makes stablecoins practical money for businesses,
+            consumers and software agents. Explore how programmable money can improve the way people
+            and businesses send, receive and manage payments.
+          </p>
+        </div>
+        <dl class="event-facts">
+          <div>
+            <dt>Track briefing</dt>
+            <dd>09:50</dd>
+          </div>
+          <div>
+            <dt>Build window</dt>
+            <dd>10:30–16:00</dd>
+          </div>
+          <div>
+            <dt>Build time</dt>
+            <dd>5.5 hours</dd>
+          </div>
+          <div class="fact-prize">
+            <dt>Total prize pool</dt>
+            <dd>$1,000 <small>USDC</small></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="event-section" id="problem">
+        <header>
+          <h2>Money should move better</h2>
+        </header>
+        <div class="event-copy">
+          <p class="section-lede">
+            Sending money is still slow, costly and hard to trace. Cross-border payments can take
+            days and carry real fees; card payments add processing costs and settlement delays.
+          </p>
+          <p>
+            Stablecoins on Solana give you fast confirmation, low network fees, programmable
+            transactions and settlement anyone can verify. Find a spot where moving money hurts and
+            build something that fixes it.
+          </p>
+          <dl class="benchmark-grid">
+            <div class="benchmark-solana">
+              <dt>Solana network fee</dt>
+              <dd>$0.00045</dd>
+              <dd>Median per transaction</dd>
+            </div>
+          </dl>
+          <p class="source-note">
+            Source: <a href="https://payments.org/">Payments.org</a>, using Artemis data. Daily
+            median fee through 10 September 2026, observed 3 December 2026. Confirmation and
+            finality are distinct, and network fees are separate from provider and product costs.
+          </p>
+        </div>
+      </section>
+      <section class="event-section">
+        <header>
+          <h2>Build the future of stablecoins</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            You have five and a half hours to build a working product. The day is a short-format
+            take on Solana’s
+            <a href="https://solana.com/request-for-startups">Request for Startups</a>. Pick a real
+            financial problem and make stablecoins more useful, accessible or commercially viable
+            for the people who have it.
+          </p>
+          <p>
+            Take one of the three tracks (payouts, programmable payments or agentic payments), or
+            bring your own idea, as long as it fits Payments &amp; Money Movement.
+          </p>
+          <div class="checkpoint">
+            <strong>Start here</strong>
+            From the repository root, <code>npm run guide</code> opens this page. When you choose a
+            track, run <code>npm run payouts</code>, <code>npm run payments</code> or
+            <code>npm run agents</code>. Each command opens that starter.
+          </div>
+        </div>
+      </section>
+      <section class="event-section" id="templates">
+        <header>
+          <h2>Build on the templates</h2>
+          <p>
+            Each track has a working starter. Run it, then adapt it into the product you are
+            building.
+          </p>
+        </header>
+        <div class="resource-list">
+          <a href="/template/payouts/"
+            ><strong>Parcel · Contractor payouts</strong
+            ><span>Pay several people in one batch</span></a
+          ><a href="/template/invoices/"
+            ><strong>Inkwell · Invoices and standing orders</strong
+            ><span>Payer links and schedules</span></a
+          ><a href="/template/agentic/"
+            ><strong>Scout · Agent spending desk</strong
+            ><span>Approve each agent purchase, keep the evidence</span></a
+          ><a href="/guide/build/"
+            ><strong>Build guide</strong><span>Extension points and prompts</span></a
+          ><a href="https://github.com/trilltino/alfrd-solana-kit/blob/main/templates/README.md"
+            ><strong>Template guide</strong><span>How to copy a starter ↗</span></a
+          >
+        </div>
+      </section>
+      <section class="event-section" id="getting-started">
+        <header>
+          <h2>From idea to working prototype</h2>
+        </header>
+        <div class="event-copy">
+          <p>
+            Start with no Solana experience. Bring a laptop with Node.js 22.18 or newer; the kit
+            covers the payment plumbing so your time goes into the idea.
+          </p>
+          <p>
+            For payouts and invoices, follow the
+            <a href="/sdp/">SDP setup guide</a>. You need an SDP devnet account, wallet, scoped API
+            key, test USDC from the <a href="https://faucet.circle.com/">Circle faucet</a> (choose
+            Solana Devnet) and a little SOL from the
+            <a href="https://faucet.solana.com/">Solana faucet</a>.
+          </p>
+          <p>
+            Test funds are self-service. Get test SOL from the
+            <a href="https://faucet.solana.com/">Solana faucet</a> (choose devnet) and test USDC
+            from the Circle faucet (choose Solana Devnet).
+          </p>
+          <p>
+            Three pieces fit together. <strong>SDP</strong>, the Solana Developer Platform, holds
+            your wallets and sends your transfers. <strong>x402</strong> is a protocol where a
+            server answers HTTP 402 with payment requirements and the client pays before it gets the
+            resource, and <strong>pay.sh</strong> is the official client for it; the kit only
+            launches pay.sh and never implements x402. SDP and pay.sh are independent, with
+            different wallets, keys and networks: SDP works on public devnet, while the pay.sh
+            sandbox has its own funded wallet, so a payment or receipt in one never appears in the
+            other and their evidence stays separate. The reusable kit lives in
+            <code>src/payments</code> and <code>src/solana</code>, which hold the SDP calls and
+            read-only transaction inspection. Your product is yours: the idea, the research and the
+            rules for who is paid what. When you are ready to try a payment, the
+            <a href="/guide/quickstart/">QuickStart</a> walks through it step by step.
+          </p>
+        </div>
+      </section>
+      <section class="event-section" id="schedule">
+        <header>
+          <h2>How the day runs</h2>
+        </header>
+        <div class="event-copy">
+          <ol class="schedule-list">
+            <li><time>09:50</time><span>Solana track briefing with the judges.</span></li>
+            <li><time>10:30</time><span>Building begins.</span></li>
+            <li><time>16:00</time><span>Building ends.</span></li>
+          </ol>
+          <p>The judges will be available during the day to help participants.</p>
+        </div>
+      </section>
+      <section class="event-section" id="resources">
+        <header>
+          <h2>Keep building</h2>
+        </header>
+        <div class="resource-list">
+          <a href="https://payments.org/"
+            ><strong>Payments.org</strong><span>Market and solutions ↗</span></a
+          ><a href="https://platform-devnet.solana.com/docs"
+            ><strong>Solana Developer Platform</strong><span>Devnet API docs ↗</span></a
+          ><a href="https://solana.com/developers/docs/payments"
+            ><strong>Solana Payments</strong><span>Developer docs ↗</span></a
+          ><a href="https://solana.ai/"><strong>Solana AI</strong><span>Agent payments ↗</span></a
+          ><a href="https://pay.sh/"><strong>pay.sh</strong><span>Agentic tooling ↗</span></a
+          ><a href="https://docs.x402.org/"><strong>x402</strong><span>Protocol docs ↗</span></a
+          ><a href="https://solana.com/skills"
+            ><strong>Solana Developer Skills</strong><span>AI-ready skills ↗</span></a
+          ><a href="https://solana.com/request-for-startups"
+            ><strong>Request for Startups</strong><span>Open startup ideas ↗</span></a
+          ><a href="https://github.com/trilltino/alfrd-solana-kit"
+            ><strong>Alfrd Starter Kit</strong><span>Source and setup ↗</span></a
+          >
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/nav.js"></script>
+    <script type="module" src="/guide/page.js"></script>
+  </body>
+</html>
