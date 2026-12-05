@@ -694,3 +694,21 @@ test('execute never reports a leg confirmed without a signature', async () => {
     await t.cleanup();
   }
 });
+
+test('createKitPay without a project id refuses before any approval is issued', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'alfrd-pay-noproj-'));
+  const sdp = fake({ usdc: '20000000' });
+  try {
+    const pay = createKitPay({
+      client: sdp.client,
+      wallet,
+      projectId: undefined,
+      intents: createIntentStore(dir),
+      fetcher: rpcPending,
+    });
+    await rejectsWith(pay.previewRun(goldenRun()), 'NOT_CONFIGURED');
+    assert.equal(sdp.posts.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
