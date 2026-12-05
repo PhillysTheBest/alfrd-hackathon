@@ -11,8 +11,9 @@ import { createHandler, type WebDeps } from '../examples/alfrd-kit/handler.ts';
 import { createEvidenceStore } from '../examples/alfrd-kit/evidence.ts';
 import { createIntentStore } from '../examples/alfrd-kit/intents.ts';
 import { openBrowser } from '../examples/alfrd-kit/launch.ts';
-import { createMockPay, MockPayError, type MockPayOptions } from './mock-pay.ts';
-import { ALFRD_PREFIX, createAlfrdRoutes, type Pay } from './routes.ts';
+import { createMockPay, type MockPayOptions } from './mock-pay.ts';
+import { createKitPay } from './pay/index.ts';
+import { ALFRD_PREFIX, createAlfrdRoutes } from './routes.ts';
 
 const TEMPLATE_PATH = '/template/alfrd/';
 const TEMPLATE_FILE = /^\/template\/alfrd\/([a-z0-9-]+\.(html|js|css|svg|png))?$/;
@@ -31,17 +32,6 @@ const PAGE_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
 };
-
-// Until app/pay lands, payments answer NOT_CONFIGURED unless ALFRD_PAY=mock is set.
-const unconfiguredPay: Pay = {
-  previewRun: () => Promise.reject(notConfigured()),
-  executeRun: () => Promise.reject(notConfigured()),
-  refreshRun: () => Promise.reject(notConfigured()),
-  verifyLeg: () => Promise.reject(notConfigured()),
-};
-function notConfigured(): MockPayError {
-  return new MockPayError('NOT_CONFIGURED', 'app/pay is not wired in yet. No payment was made.');
-}
 
 async function serveTemplate(path: string, res: ServerResponse): Promise<boolean> {
   const m = TEMPLATE_FILE.exec(path);
@@ -86,11 +76,14 @@ await run(async () => {
     }
   }
   const runs = fileURLToPath(new URL('../runs/', import.meta.url));
+  const projectId = (process.env.SDP_PROJECT_ID ?? '').trim() || undefined;
+  // One intent store for the kit's pages and app/pay, so both see (and lock) the same references.
+  const intents = createIntentStore(runs);
   const kit = createHandler({
     ...payments,
     setup,
-    projectId: (process.env.SDP_PROJECT_ID ?? '').trim() || undefined,
-    intents: createIntentStore(runs),
+    projectId,
+    intents,
     evidence: createEvidenceStore(runs),
     publicDir: new URL('../examples/alfrd-kit/public/', import.meta.url),
   });
@@ -102,7 +95,10 @@ await run(async () => {
     .map((s) => s.trim())
     .filter((s) => s !== '') as NonNullable<MockPayOptions['execute']>;
   const alfrd = createAlfrdRoutes({
-    pay: mockPay ? createMockPay({ execute: mockExecute }) : unconfiguredPay,
+    // Without SDP set up, every kit pay call answers NOT_CONFIGURED and sends nothing.
+    pay: mockPay
+      ? createMockPay({ execute: mockExecute })
+      : createKitPay({ ...payments, projectId, intents }),
     reserveWallet: (process.env.ALFRD_TAX_RESERVE_ADDRESS ?? '').trim(),
     mockPay,
   });
