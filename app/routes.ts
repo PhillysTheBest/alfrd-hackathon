@@ -57,9 +57,13 @@ export interface Pay {
 export interface IssuedInvoice {
   invoice_id: string;
   status: InvoiceStatus;
-  expires_at: string;
-  /** The payer's link. Shown once in the issue response, never stored or logged (kit rule). */
-  payment_url: string;
+  expires_at?: string;
+  /**
+   * The payer's link. Shown once in the issue response, never stored or logged (kit rule). The kit
+   * returns null when the call repeats one it already answered; the UI then says the link was shown.
+   */
+  payment_url: string | null;
+  repeated?: boolean;
 }
 
 export interface RouteDeps {
@@ -479,7 +483,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         }
         throw e;
       }
-      const { payment_url, ...stored } = issued;
+      const { payment_url, repeated: _r, ...stored } = issued;
       const invoice: ClientInvoice = { ...draft, ...stored, created_at: stamp() };
       putInvoice(store, invoice);
       io.save(store);
