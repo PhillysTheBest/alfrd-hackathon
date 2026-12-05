@@ -260,6 +260,34 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       { run },
     );
   }
+  /**
+   * CONTRACT §8 (v1.4.2): the provider refused this week's payout. The kit keeps the intent
+   * payrun-<period> with the refused terms, so the retry must be the same request: until it is
+   * paid, no hours or expenses of the week may change. A failed run previewed again stays a
+   * draft that carries the refusal in `error`, and stays locked too.
+   */
+  function refusedRun(store: Store, week: string): PayRun | undefined {
+    return store.payruns.find(
+      (r) =>
+        r.period === week &&
+        (r.status === 'failed' || (r.status === 'draft' && r.error?.code === 'PROVIDER_ERROR')),
+    );
+  }
+  function retryFirst(run: PayRun): RouteError {
+    return new RouteError(
+      409,
+      'RUN_IN_PROGRESS',
+      `Retry the failed run first (same references); hours can't change until it's paid. Pay run ${run.id} for ${run.period} was refused by the provider.`,
+      { run },
+    );
+  }
+  /** Hours and expenses of `week` may change only while nothing for it was sent or refused. */
+  function assertWeekOpen(store: Store, week: string): void {
+    const running = inFlight(store, week);
+    if (running) throw runInProgress(running);
+    const refused = refusedRun(store, week);
+    if (refused) throw retryFirst(refused);
+  }
   function putRun(store: Store, run: PayRun): void {
     const i = store.payruns.findIndex((r) => r.id === run.id);
     if (i === -1) store.payruns.push(run);
@@ -293,9 +321,9 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     return locked(async () => {
       const store = io.load();
       const found = store.entries.find((e) => e.id === entryId);
-      // Changing hours while that week's money may be moving would make the paid hash a lie.
-      const running = found && inFlight(store, isoWeek(found.date));
-      if (running) throw runInProgress(running);
+      // Changing hours while that week's money may be moving would make the paid hash a lie, and
+      // after a refusal it would make the same-reference retry impossible.
+      if (found) assertWeekOpen(store, isoWeek(found.date));
       let entry: TimeEntry;
       try {
         entry = decideEntry(
@@ -347,7 +375,9 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         (r) => r.period === week && (r.status === 'draft' || r.status === 'failed'),
       );
       const id = previous?.id ?? nextRunId(store, week);
-      const run: PayRun = { ...calc, id, status: 'draft', created_at: stamp() };
+      // A refused run keeps its refusal on the new draft, so the week stays locked (§8) until paid.
+      const refusal = previous?.error?.code === 'PROVIDER_ERROR' ? { error: previous.error } : {};
+      const run: PayRun = { ...calc, id, status: 'draft', ...refusal, created_at: stamp() };
       const { payoutToken, reserveToken, balance } = await pay.previewRun(run);
       putRun(store, run);
       io.save(store);
@@ -485,8 +515,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const found = (store.expenses ?? []).find((x) => x.id === id);
       if (found) {
         const week = isoWeek(found.date);
-        const running = inFlight(store, week);
-        if (running) throw runInProgress(running);
+        assertWeekOpen(store, week);
         if (store.paid_keys[paidKey(found.worker_id, week)]) throw paidError(store, week);
       }
       const expense = decideExpense(

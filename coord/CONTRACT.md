@@ -2,7 +2,7 @@
 
 This is the one agreement between the parts: `templates/alfrd/` (screens), `app/server.ts` + `app/routes.ts` (HTTP), `app/core/` (pay engine and store) and `app/pay/` (payments through the starter kit's SDP calls). If you need something different, **edit this file in a PR first, bump the version line, then post on the board** tagging whoever it affects. Don't change a shape silently in code.
 
-Status: **draft v1.4.1** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, v1.4 worker expenses and client stage invoices, v1.4.1 the 30% CIS tests, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
+Status: **draft v1.4.2** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, v1.4 worker expenses and client stage invoices, v1.4.1 the 30% CIS tests, v1.4.2 the audit fixes, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
 
 ---
 
@@ -394,7 +394,8 @@ preview(period):
      except a reserve retry (0r).
   0r. Reserve retry: the week's run is "partially_failed", run.reserve.status is "failed", and every worker leg is
       "confirmed" or "finalized". (Failed worker legs go through the SDP dashboard first; processing ones are waited for.)
-      Skip steps 1 and 2: do not recalculate. calcPayRun's hash must still equal run.hash, else 409 TERMS_CHANGED.
+      Skip steps 1 and 2: do not recalculate. calcPayRun's hash, each line's usdc and expense_ids, and
+      totals.expenses_pence must still equal the run's (expenses are outside the hash), else 409 TERMS_CHANGED.
       Balance < reserve amount → 402 INSUFFICIENT_FUNDS. pay.previewRun(the stored run) → payoutToken "" (the batch
       is already accepted, nothing to resend) and a reserveToken for the SAME `cis-<period>-<hash>` reference.
       The run keeps its id, references and status "partially_failed". Show the preview: "Retry CIS reserve only".
@@ -408,11 +409,18 @@ pay(run_id, tokens):          the operator clicked "Approve and pay" on the prev
       A reserve retry sends payoutToken "" and a non-empty reserveToken; payoutToken "" is accepted only then.
       A "failed" run → 409 NOT_PREVIEWED: retry is preview again (same run id and references), then pay.
       A "pending", "unknown" or other "partially_failed" run → 409 RUN_IN_PROGRESS.
+      The same comparison as 0r (hash, then each line's usdc and expense_ids, then totals.expenses_pence) against
+      calcPayRun now → 409 TERMS_CHANGED "preview again", nothing sent.
   4b. Save the run as status "unknown" BEFORE calling pay, so a crash mid-call never leaves a payable draft.
   5. pay.executeRun. The kit writes the intent BEFORE calling SDP, so a crash leaves a record.
        kit repeated: true        → ALREADY_PAID, show the original result (no second payment)
        kit 409 different terms   → TERMS_CHANGED, refuse (a paid week is closed)
-       intent "error"            → status "failed", reason shown, Retry allowed (same references)
+       intent "error"            → status "failed", reason shown, Retry allowed (same references).
+                                   The kit keeps the refused intent with its terms, so until the week is paid
+                                   no hours or expenses of it may be approved or rejected: 409 RUN_IN_PROGRESS
+                                   "Retry the failed run first (same references); hours can't change until it's
+                                   paid", body has `run`. Previewing the retry (step 4) makes the run a "draft"
+                                   that keeps the refusal in `error` (code PROVIDER_ERROR), and it stays locked.
        intent "unknown"          → status "unknown". UI shows "We don't know yet" + Check status. NO retry button.
        accepted                  → status "pending"
        batch accepted, reserve not (executeRun returns it, does not throw)
@@ -439,7 +447,7 @@ Our routes are all under `/api/alfrd/`, and everything else falls through to the
 | `GET /api/alfrd/sites`                                    |                                                                        | `Site[]`                                                                                                                                           |                                                                                                                              |
 | `POST /api/alfrd/entries`                                 | `{ worker_id, date, site_id, task, time_in, time_out, break_minutes }` | `TimeEntry` (submitted)                                                                                                                            | 400 `BAD_TIME`; 409 `DUPLICATE_DAY`                                                                                          |
 | `GET /api/alfrd/entries?period=2026-W49&status=submitted` |                                                                        | `TimeEntry[]`                                                                                                                                      |                                                                                                                              |
-| `POST /api/alfrd/entries/:id/approve`                     | `{ manager }`                                                          | `TimeEntry`                                                                                                                                        | 409 `NOT_SUBMITTED`; 409 `ALREADY_PAID` (week closed); 409 `RUN_IN_PROGRESS`                                                 |
+| `POST /api/alfrd/entries/:id/approve`                     | `{ manager }`                                                          | `TimeEntry`                                                                                                                                        | 409 `NOT_SUBMITTED`; 409 `ALREADY_PAID` (week closed); 409 `RUN_IN_PROGRESS` (also after a refused payout, §8 5)             |
 | `POST /api/alfrd/entries/:id/reject`                      | `{ manager, reason }`                                                  | `TimeEntry`                                                                                                                                        | same                                                                                                                         |
 | `GET /api/alfrd/attention`                                |                                                                        | `{ submitted: TimeEntry[], pending: PayRun[], failed: PayRun[], unknown: PayRun[] }`                                                               |                                                                                                                              |
 | `POST /api/alfrd/payruns/preview`                         | `{ period }`                                                           | `{ run: PayRun, tokens, balance }` (nothing sent). A reserve retry (§8 0r) returns the stored `partially_failed` run with `tokens.payoutToken: ""` | 409 `ALREADY_PAID` + `paid[]`; 409 `RUN_IN_PROGRESS`; 400 `NOTHING_APPROVED`; 402 `INSUFFICIENT_FUNDS`; 503 `NOT_CONFIGURED` |
@@ -491,7 +499,7 @@ export interface Payslip {
 
 **Expense and invoice rules (v1.4).**
 
-- Expense ids are `x_<worker id without "w_">_<n>`. An expense is decided once, like a time entry. Approving or rejecting one is refused with 409 `ALREADY_PAID` when its worker's week (`isoWeek(date)`) has a `paid_keys` entry, and with 409 `RUN_IN_PROGRESS` while that week's run is pending, unknown or partially_failed, because the expense would change a leg's amount after it was sent. It is also refused with 409 `ALREADY_INVOICED` once the job's final invoice has left `draft`.
+- Expense ids are `x_<worker id without "w_">_<n>`. An expense is decided once, like a time entry. Approving or rejecting one is refused with 409 `ALREADY_PAID` when its worker's week (`isoWeek(date)`) has a `paid_keys` entry, and with 409 `RUN_IN_PROGRESS` while that week's run is pending, unknown or partially_failed, or was refused and not yet paid on retry (§8 5), because the expense would change a leg's amount after it was sent. It is also refused with 409 `ALREADY_INVOICED` once the job's final invoice has left `draft`.
 - Stages are issued in order: a stage can be issued only when the previous one is `paid` (409 `STAGE_ORDER`). A stage that is `awaiting_payment` or `paid` gives 409 `ALREADY_INVOICED`.
 - The invoice is saved as `unknown` before `createInvoice` is called (as §8 4b). If the call fails with anything but `OUTCOME_UNKNOWN`, nothing was created, so the stored row is put back as it was before the call: removed if there was none (the stage is computed as a `draft` again, so expenses approved later still reach the final), or the earlier `unknown`, `expired` or `canceled` row. Retrying reuses the same reference, and the kit dedupes it.
 - An `expired` or `canceled` stage is issued again under `${id}-2`, then `-3`, because the kit dedupes on the reference and would return the dead invoice. The invoice keeps its `id`.
@@ -507,3 +515,4 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 - v1.4 (2026-12-05): worker expenses and client stage invoices (#39). §2: `Expense` (in `app/core/types.ts`), `Store.expenses?`, optional `PayLine.expense_ids` / `expenses_pence` and `totals.expenses_pence`; `Job`, `InvoiceStatus` and `ClientInvoice` in `app/extras.ts`. §3: approved expenses ride in the **same worker leg** (an SDP batch refuses the same wallet twice, so the earlier `exp-<period>` batch idea is dropped), outside CIS and the reserve. §4: the hash covers timesheets only. §7: `createInvoice` / `invoiceStatus` (payer link shown once, never stored; 1440-minute expiry). §9: expense, job and invoice routes; invoice references `inv-<job>-<stage>`, reissued as `-2`, `-3` after expiry; stages 30/40/30 by default, the final adds the job's approved expenses; expense decisions refused once the week is paid or in flight. The payslip gains optional `expenses` / `expenses_pence`. A week with no expenses is byte-identical: the golden hash and 15.89 are unchanged.
 - v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. §7 also names the factory `createKitPay` and `fees: null`. The golden hash is unchanged.
 - v1.4.1 (2026-12-05): docs/tests only; no shape, rounding or hash change. §1 names which `cis_status` gives which CIS rate. `tests/alfrd/cis30.test.ts` checks Worker C (`unregistered`, 30%, 1750 p/h) from `npm run alfrd:seed -- --with-c` in 2026-W50: CIS floors (§3), each worker at their own rate, reserve = sum of deductions, the hash covers every worker, and the payslip reads back 30%.
+- v1.4.2 (2026-12-05): audit fixes; no shape, rounding or hash change (golden §5 unchanged). §8 0r and 4a: TERMS_CHANGED also compares each line's `usdc` and `expense_ids` and `totals.expenses_pence`, because expenses are outside the hash (an expense approved between preview and pay was paid at the old amount, then closed out). §8 5: after a refused payout (`failed`, or its re-previewed `draft` that keeps `error.code` `PROVIDER_ERROR`), approving or rejecting the week's hours or expenses is 409 `RUN_IN_PROGRESS` until it is paid, so the retry is always the same request and references never change. §9: a refused invoice create stores nothing (the row goes back to what it was before the call).

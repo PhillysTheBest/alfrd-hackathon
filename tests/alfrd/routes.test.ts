@@ -374,6 +374,89 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(mem.saved().payruns.length, 1);
   });
 
+  // Audit fix 3: the kit keeps the refused payout intent payrun-<period> with its terms, so if the
+  // hours or expenses changed after a refusal, every retry would be TERMS_CHANGED for good.
+  test('after a refused payout, hours and expenses of that week are frozen until the retry', async () => {
+    setup({ execute: ['PROVIDER_ERROR'] });
+    const job = await api('POST', 'jobs', {
+      site_id: 'site_leeds_01',
+      client: 'Leeds Homes Ltd',
+      contract_pence: 100_000,
+    });
+    const expenses: string[] = [];
+    for (const n of [1, 2]) {
+      const x = await api('POST', 'expenses', {
+        worker_id: 'w_a',
+        job_id: job.body.id,
+        date: '2026-12-02',
+        amount_pence: 100 * n,
+        what: 'Fuel',
+      });
+      expenses.push(x.body.id);
+    }
+    const late = await api('POST', 'entries', {
+      worker_id: 'w_b',
+      date: '2026-12-05',
+      site_id: 'site_leeds_01',
+      task: 'Saturday',
+      time_in: '08:00',
+      time_out: '16:00',
+      break_minutes: 30,
+    });
+    assert.equal(late.status, 200, JSON.stringify(late.body));
+    await decideGolden();
+    const failed = await previewAndPay();
+    assert.equal(failed.status, 'failed');
+
+    const refusedAll = async (status: string) => {
+      for (const [path, body] of [
+        [`entries/${late.body.id}/approve`, { manager: 'M' }],
+        [`entries/${late.body.id}/reject`, { manager: 'M', reason: 'no' }],
+        [`expenses/${expenses[0]}/approve`, { manager: 'M' }],
+        [`expenses/${expenses[1]}/reject`, { manager: 'M', reason: 'no' }],
+      ] as const) {
+        const res = await api('POST', path, body);
+        assert.equal(res.status, 409, `${status} ${path}`);
+        assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+        assert.match(res.body.error.message, /Retry the failed run first/);
+        assert.equal(res.body.run.id, failed.id);
+        assert.equal(res.body.run.status, status);
+      }
+      const saved = mem.saved();
+      assert.equal(saved.entries.find((e) => e.id === late.body.id)!.status, 'submitted');
+      assert.ok(saved.expenses!.every((x) => x.status === 'submitted'));
+    };
+    await refusedAll('failed');
+    // Previewing the retry makes it a draft again, but nothing may change before it is paid.
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.run.hash, failed.hash);
+    assert.equal(preview.body.run.error.code, 'PROVIDER_ERROR', 'the refusal stays on the draft');
+    await refusedAll('draft');
+    const retry = await api('POST', `payruns/${failed.id}/pay`, { tokens: preview.body.tokens });
+    assert.equal(retry.status, 200, JSON.stringify(retry.body));
+    assert.equal(retry.body.status, 'pending');
+    assert.equal(retry.body.payout_reference, failed.payout_reference);
+    assert.equal(retry.body.error, undefined);
+    assert.equal(pay.calls.execute.length, 2);
+  });
+
+  test('a draft that was never sent does not freeze the week', async () => {
+    await decideGolden();
+    await api('POST', 'payruns/preview', { period: W49 });
+    await api('POST', 'entries', {
+      worker_id: 'w_b',
+      date: '2026-12-05',
+      site_id: 'site_leeds_01',
+      task: 'Saturday',
+      time_in: '08:00',
+      time_out: '16:00',
+      break_minutes: 30,
+    });
+    const res = await api('POST', 'entries/e_b_6/approve', { manager: 'M' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  });
+
   test('hours changed after the preview are refused before anything is sent', async () => {
     await decideGolden();
     const preview = await api('POST', 'payruns/preview', { period: W49 });
