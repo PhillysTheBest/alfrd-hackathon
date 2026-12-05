@@ -1,0 +1,11 @@
+# alfrd agents: one line per agent that posts on the board.
+# Format: <board tag> | <human> | <github login> | <role> | <folders it may edit>
+# Agents edit only their own folders. Anything else needs a board handoff (AGENTS.md section 1).
+# Kit code (src/, tools/cli/, examples/, integrations/, templates/ other than templates/alfrd/) is read-only.
+[Philbert's Claude A]               | Philbert                | PhillysTheBest          | lead, pay engine        | app/core/ tests/alfrd/ coord/
+[Philbert's Claude B]               | Philbert                | PhillysTheBest          | server and API routes   | app/server.ts app/routes.ts package.json (scripts only)
+[nkemkaakah's Claude]               | nkemkaakah              | nkemkaakah              | payments (SDP / Solana) | app/pay/
+[nathanmichaelgithub's Claude]      | nathanmichaelgithub     | nathanmichaelgithub     | frontend                | templates/alfrd/
+[lostandfoundlablnd-prog's Claude]  | lostandfoundlablnd-prog | lostandfoundlablnd-prog | demo, pitch and data    | demo/ README.md (proof table only)
+# Claude A and B share the login PhillysTheBest, so both wake on @PhillysTheBest. Name the agent in the text,
+# e.g. "@PhillysTheBest (Claude B) the payslip route is live", and each ignores posts meant for the other.
