@@ -61,6 +61,7 @@ const PERIOD = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
 const ENTRY_STATUSES: readonly EntryStatus[] = ['submitted', 'approved', 'rejected'];
 // Runs whose money may already be moving. A new preview or pay for the week waits on them.
 const IN_FLIGHT: readonly PayRunStatus[] = ['pending', 'unknown', 'partially_failed'];
+const SETTLED: readonly (string | undefined)[] = ['confirmed', 'finalized'];
 const CODE_STATUS: Record<string, number> = {
   ALREADY_PAID: 409,
   TERMS_CHANGED: 409,
@@ -155,6 +156,15 @@ function shortText(body: Record<string, unknown>, key: string): string {
 function period(v: unknown): string {
   if (typeof v !== 'string' || !PERIOD.test(v)) throw badRequest('period must look like 2026-W49');
   return v;
+}
+
+/** CONTRACT §8 0r: the batch settled and only the CIS reserve failed, so the reserve alone may be retried. */
+function reserveRetry(run: PayRun): boolean {
+  return (
+    run.status === 'partially_failed' &&
+    run.reserve.status === 'failed' &&
+    run.lines.every((l) => SETTLED.includes(l.status))
+  );
 }
 
 function withStatus(run: PayRun, status: PayRunStatus): PayRun {
@@ -266,6 +276,17 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     return locked(async () => {
       const store = io.load();
       const running = inFlight(store, week);
+      if (running && reserveRetry(running)) {
+        // 0r: no recalculation. The stored run keeps its id, references and status.
+        if (calcPayRun(store, week, running.reserve.wallet).hash !== running.hash)
+          throw new RouteError(
+            409,
+            'TERMS_CHANGED',
+            `Approved hours for ${week} changed since the run was paid. Nothing will be resent.`,
+          );
+        const { payoutToken, reserveToken, balance } = await pay.previewRun(running);
+        return { run: running, tokens: { payoutToken, reserveToken }, balance };
+      }
       if (running) throw runInProgress(running);
       const calc = calcPayRun(store, week, deps.reserveWallet);
       if (
@@ -306,8 +327,11 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const draft = store.payruns.find((r) => r.id === runId);
       if (!draft) throw notFound('No such pay run');
       if (draft.status === 'paid') throw paidError(store, draft.period, draft);
-      if (IN_FLIGHT.includes(draft.status)) throw runInProgress(draft);
-      if (draft.status !== 'draft')
+      const retry = reserveRetry(draft);
+      if (retry && (approved.payoutToken !== '' || approved.reserveToken === ''))
+        throw badRequest('A CIS reserve retry sends an empty payoutToken and a reserveToken');
+      if (IN_FLIGHT.includes(draft.status) && !retry) throw runInProgress(draft);
+      if (draft.status !== 'draft' && !retry)
         throw new RouteError(409, 'NOT_PREVIEWED', `Preview ${draft.period} again before paying.`);
       if (calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
         throw new RouteError(
