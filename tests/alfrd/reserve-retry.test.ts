@@ -93,67 +93,63 @@ async function harness() {
   };
 }
 
-test(
-  'a failed CIS reserve is retried alone with the same reference, and the week ends paid (§8 0r)',
-  { todo: 'app/routes.ts preview does not implement CONTRACT v1.2 §8 step 0r yet' },
-  async () => {
-    const t = await harness();
-    try {
-      // Pay: the batch is accepted, the reserve transfer is refused by the provider.
-      const first = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
-      assert.equal(first.status, 200, JSON.stringify(first.body));
-      const runId = first.body.run.id;
-      const reserveRef = first.body.run.reserve.reference;
-      t.sdp.failNextSend(new ApiError('500 PROVIDER_DOWN', 500, false));
-      const paid = await t.api('POST', `payruns/${runId}/pay`, { tokens: first.body.tokens });
-      assert.equal(paid.status, 200, JSON.stringify(paid.body));
-      assert.equal(paid.body.status, 'partially_failed');
-      assert.equal(paid.body.reserve.status, 'failed');
-      assert.equal(paid.body.error.code, 'PROVIDER_ERROR');
-      assert.equal(t.batches().length, 1);
-      assert.equal(t.transfers().length, 1);
+test('a failed CIS reserve is retried alone with the same reference, and the week ends paid (§8 0r)', async () => {
+  const t = await harness();
+  try {
+    // Pay: the batch is accepted, the reserve transfer is refused by the provider.
+    const first = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const runId = first.body.run.id;
+    const reserveRef = first.body.run.reserve.reference;
+    t.sdp.failNextSend(new ApiError('500 PROVIDER_DOWN', 500, false));
+    const paid = await t.api('POST', `payruns/${runId}/pay`, { tokens: first.body.tokens });
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    assert.equal(paid.body.status, 'partially_failed');
+    assert.equal(paid.body.reserve.status, 'failed');
+    assert.equal(paid.body.error.code, 'PROVIDER_ERROR');
+    assert.equal(t.batches().length, 1);
+    assert.equal(t.transfers().length, 1);
 
-      // While the workers are still processing, the reserve retry is not offered yet.
-      const early = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
-      assert.equal(early.status, 409);
-      assert.equal(early.body.error.code, 'RUN_IN_PROGRESS');
+    // While the workers are still processing, the reserve retry is not offered yet.
+    const early = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
+    assert.equal(early.status, 409);
+    assert.equal(early.body.error.code, 'RUN_IN_PROGRESS');
 
-      // Both workers settle. Refresh keeps the run partially_failed and writes their paid_keys.
-      t.settleWorkers();
-      const settled = await t.api('GET', `payruns/${runId}`);
-      assert.equal(settled.body.status, 'partially_failed', JSON.stringify(settled.body));
-      assert.deepEqual(Object.keys(t.saved().paid_keys).sort(), ['w_a:2026-W49', 'w_b:2026-W49']);
+    // Both workers settle. Refresh keeps the run partially_failed and writes their paid_keys.
+    t.settleWorkers();
+    const settled = await t.api('GET', `payruns/${runId}`);
+    assert.equal(settled.body.status, 'partially_failed', JSON.stringify(settled.body));
+    assert.deepEqual(Object.keys(t.saved().paid_keys).sort(), ['w_a:2026-W49', 'w_b:2026-W49']);
 
-      // 0r: preview again. No recalculation, the same run id and reference, and no batch token.
-      t.sdp.state.failSend = null;
-      const retry = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
-      assert.equal(retry.status, 200, JSON.stringify(retry.body));
-      assert.equal(retry.body.run.id, runId);
-      assert.equal(retry.body.run.reserve.reference, reserveRef);
-      assert.equal(retry.body.tokens.payoutToken, '');
-      assert.notEqual(retry.body.tokens.reserveToken, '');
-      assert.equal(t.batches().length, 1, 'preview sends nothing');
-      assert.equal(t.transfers().length, 1, 'preview sends nothing');
+    // 0r: preview again. No recalculation, the same run id and reference, and no batch token.
+    t.sdp.state.failSend = null;
+    const retry = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
+    assert.equal(retry.status, 200, JSON.stringify(retry.body));
+    assert.equal(retry.body.run.id, runId);
+    assert.equal(retry.body.run.reserve.reference, reserveRef);
+    assert.equal(retry.body.tokens.payoutToken, '');
+    assert.notEqual(retry.body.tokens.reserveToken, '');
+    assert.equal(t.batches().length, 1, 'preview sends nothing');
+    assert.equal(t.transfers().length, 1, 'preview sends nothing');
 
-      // Pay the reserve alone: one more transfer under the same idempotency key, no second batch.
-      const again = await t.api('POST', `payruns/${runId}/pay`, { tokens: retry.body.tokens });
-      assert.equal(again.status, 200, JSON.stringify(again.body));
-      assert.equal(again.body.status, 'pending');
-      assert.equal(t.batches().length, 1, 'the batch is never sent twice');
-      assert.equal(t.transfers().length, 2);
-      assert.equal(t.transfers()[1]!.key, t.transfers()[0]!.key, 'same reference, same key');
+    // Pay the reserve alone: one more transfer under the same idempotency key, no second batch.
+    const again = await t.api('POST', `payruns/${runId}/pay`, { tokens: retry.body.tokens });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.status, 'pending');
+    assert.equal(t.batches().length, 1, 'the batch is never sent twice');
+    assert.equal(t.transfers().length, 2);
+    assert.equal(t.transfers()[1]!.key, t.transfers()[0]!.key, 'same reference, same key');
 
-      // The reserve settles and the week is paid. A further preview is refused.
-      t.sdp.settle();
-      const done = await t.api('GET', `payruns/${runId}`);
-      assert.equal(done.body.status, 'paid', JSON.stringify(done.body));
-      const closed = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
-      assert.equal(closed.status, 409);
-      assert.equal(closed.body.error.code, 'ALREADY_PAID');
-      assert.equal(t.batches().length, 1);
-      assert.equal(t.transfers().length, 2);
-    } finally {
-      await t.close();
-    }
-  },
-);
+    // The reserve settles and the week is paid. A further preview is refused.
+    t.sdp.settle();
+    const done = await t.api('GET', `payruns/${runId}`);
+    assert.equal(done.body.status, 'paid', JSON.stringify(done.body));
+    const closed = await t.api('POST', 'payruns/preview', { period: '2026-W49' });
+    assert.equal(closed.status, 409);
+    assert.equal(closed.body.error.code, 'ALREADY_PAID');
+    assert.equal(t.batches().length, 1);
+    assert.equal(t.transfers().length, 2);
+  } finally {
+    await t.close();
+  }
+});
