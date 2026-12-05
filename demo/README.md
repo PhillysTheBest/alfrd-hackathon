@@ -2,11 +2,11 @@
 
 ## Files
 
-| File                 | What it does                                                                                                                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `seed-data.json`     | The CONTRACT §5 workers, site and 10 entries. Claude B's `app/seed.ts` loads it into `data/store.json` with `npm run alfrd:seed`. A `--with-c` flag adds a third worker on 30% CIS. Worker wallets are public addresses only. |
-| `seed-data-w50.json` | The same entries shifted to week `2026-W50`, for a second take or the failure case. W49 is already paid on devnet, so it can't be paid again (which is the point).                                                            |
-| `MOCKS.md`           | Every mocked part, as shown on screen with a MOCK badge                                                                                                                                                                       |
+| File                 | What it does                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `seed-data.json`     | The CONTRACT §5 workers, site and 10 entries. Claude B's `app/seed.ts` loads it into `data/store.json` with `npm run alfrd:seed -- <worker A wallet> <worker B wallet>`. The file's wallets are placeholders, so the real public addresses go on the command line. There's no `--with-c` flag: for a third worker, add them to a copy of the file and pass `--file`. |
+| `seed-data-w50.json` | The same entries shifted to week `2026-W50`, for a second take or the failure case (`--file demo/seed-data-w50.json`). W49 is already paid on devnet, so it can't be paid again (which is the point).                                                                                                                                                                |
+| `MOCKS.md`           | Every mocked part, as shown on screen with a MOCK badge                                                                                                                                                                                                                                                                                                              |
 
 ## What's mocked (say it out loud, label it on screen)
 
