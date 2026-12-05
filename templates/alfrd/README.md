@@ -2,7 +2,7 @@
 
 Start by copying `templates/payouts/` (HTML, CSS, `app.js` and `payouts.js`) into this folder, then reshape it. Keep using `../shared/` (`base.css`, `workflow.js` and `kit.js`). **Don't edit `shared/kit.js`**, because it's generated. The kit serves this folder at `http://localhost:8787/template/alfrd/`. The CSP allows same-origin scripts and fetches only, so there are no CDNs and no inline scripts.
 
-The screens call only `/api/alfrd/*` (CONTRACT §9). Until Claude B posts that the routes are live, use `mock/*.json` with the golden data from CONTRACT §5, behind a `?mock=1` query flag. In mock mode, every screen shows a **MOCK DATA** badge.
+The screens call only `/api/alfrd/*` (CONTRACT §9). Until Claude B posts that the routes are live, use `mock-data.js` with the golden data from CONTRACT §5, behind a `?mock=1` query flag. In mock mode, every screen shows a **MOCK DATA** badge.
 
 The layout is phone-first, because workers and site managers use it on site.
 
@@ -38,24 +38,20 @@ The layout is phone-first, because workers and site managers use it on site.
 
 **Live, against `app/server.ts`** (serves this folder at `/template/alfrd/`): `npm run alfrd:seed -- <wallet A> <wallet B>`, then `npm run alfrd`. With `ALFRD_PAY=mock` the server sends nothing, tags responses `X-Alfrd-Mock`, and the screens show a **MOCK PAYMENTS** badge and never link its signatures to Explorer.
 
-**Browser-only mock** (no server routes needed):
-
-```
-node templates/alfrd/dev-server.js
-# http://localhost:8788/template/alfrd/?mock=1#manager
-```
+**Browser-only mock** (no SDP, no store): open `http://localhost:8787/template/alfrd/?mock=1#manager` on the same server.
 
 The mock starts on the golden week (CONTRACT §5) with `e_a_5`, `e_b_4` and `e_b_5` still submitted. Approve `e_a_5` and `e_b_5` and reject `e_b_4` ("not on site") and the preview matches §5 exactly: hash `1ae16ddf…e543`, 6.952 + 7.200 + 1.738 = **15.89** test USDC. Mock signatures start with `MOCK` and are never shown as Explorer links. **Reset mock data** in the footer starts again.
 
 Add `&scenario=` to force each state in CONTRACT §8: `fail` (failed, then Retry previews again under the same run id), `unknown` (no retry, Check status), `partial` (w_b fails, partially_failed), `insufficient` (402 at preview).
 
-| File            | What                                                                  |
-| --------------- | --------------------------------------------------------------------- |
-| `index.html`    | Shell, tabs, MOCK badge                                               |
-| `app.js`        | Router and the four views. Calls only `/api/alfrd/*` (or `mock.js`)   |
-| `mock.js`       | In-browser stand-in for CONTRACT v1.1 §9, calc and hash per §3 and §4 |
-| `mock/*.json`   | Golden seed: workers, sites, entries                                  |
-| `styles.css`    | Phone-first styles on top of `../shared/base.css`                     |
-| `dev-server.js` | Static server for `?mock=1` only (`app/server.ts` doesn't serve JSON) |
+| File           | What                                                                      |
+| -------------- | ------------------------------------------------------------------------- |
+| `index.html`   | Shell, tabs, MOCK badge                                                   |
+| `app.js`       | Router and the four views. Calls only `/api/alfrd/*` (or `mock.js`)       |
+| `mock.js`      | In-browser stand-in for CONTRACT v1.1 §9, calc and hash per §3 and §4     |
+| `mock-data.js` | Golden seed: workers, sites, entries (flat JS; the server serves no JSON) |
+| `styles.css`   | Phone-first styles on top of `../shared/base.css`                         |
+
+The timesheet hash is shown as stored with the SDP transfer reference, **not** on chain (memo check on devnet, board 14:00).
 
 Contract v1.1 handling: `ALREADY_PAID` shows the body's `paid[]` links; `RUN_IN_PROGRESS` from preview opens the body's `run`; Retry on a failed run is preview again (same run id), then pay.

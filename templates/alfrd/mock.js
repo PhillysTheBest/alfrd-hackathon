@@ -1,5 +1,5 @@
-// MOCK API for ?mock=1. Answers the same paths and shapes as CONTRACT §9 from mock/*.json
-// (the golden week, CONTRACT §5), so the screens can be built before the routes are live.
+// MOCK API for ?mock=1. Answers the same paths and shapes as CONTRACT §9 from mock-data.js
+// (the golden week, CONTRACT §5, in mock-data.js), so the screens can be built before the routes are live.
 // Nothing here talks to SDP or the chain. Signatures it makes up start with "MOCK".
 //
 // State lives in sessionStorage so a page refresh keeps it, which mirrors the live server.
@@ -24,16 +24,11 @@ class ApiError extends Error {
 }
 
 async function seed() {
-  const load = (name) => fetch(`mock/${name}.json`).then((r) => r.json());
-  const [workers, sites, entries] = await Promise.all([
-    load('workers'),
-    load('sites'),
-    load('entries'),
-  ]);
+  const { workers, sites, entries } = await import('./mock-data.js');
   return {
-    workers,
-    sites,
-    entries,
+    workers: structuredClone(workers),
+    sites: structuredClone(sites),
+    entries: structuredClone(entries),
     payruns: [],
     paid_keys: {},
     balance_pence: scenario === 'insufficient' ? 32000 : 500000,

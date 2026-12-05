@@ -597,7 +597,7 @@ function renderRun(run, workers) {
       ),
       el(
         'td',
-        { colspan: '5', 'data-label': 'Memo' },
+        { colspan: '5', 'data-label': 'SDP reference' },
         el('small', { class: 'mono wrap' }, run.reserve.reference),
       ),
       el('td', { 'data-label': 'Net' }, el('strong', {}, gbp(run.totals.cis_pence))),
@@ -880,14 +880,21 @@ async function payslipView([workerId, period]) {
           'li',
           {},
           el('strong', {}, label + ': '),
-          res.matchesExpected
-            ? el(
+          res.matchesExpected === undefined
+            ? // e.g. a leg that is confirmed but not finalized: the kit can't check it yet
+              el(
                 'span',
-                { class: 'status', 'data-progress': 'done' },
-                'Matches: right wallet, right amount',
+                { class: 'status', 'data-progress': 'unknown' },
+                'Not finalized yet, check again shortly',
               )
-            : el('span', { class: 'status', 'data-progress': 'failed' }, 'Does not match'),
-          ...res.rejections.map((x) => el('small', {}, `${x.code}: ${x.reason}`)),
+            : res.matchesExpected
+              ? el(
+                  'span',
+                  { class: 'status', 'data-progress': 'done' },
+                  'Matches: right wallet, right amount',
+                )
+              : el('span', { class: 'status', 'data-progress': 'failed' }, 'Does not match'),
+          ...(res.rejections ?? []).map((x) => el('small', {}, `${x.code}: ${x.reason}`)),
         );
       verifyOut.replaceChildren(
         el(
@@ -896,7 +903,9 @@ async function payslipView([workerId, period]) {
           line('Your payment', r.worker ?? r),
           ...(r.reserve ? [line('CIS reserve', r.reserve)] : []),
         ),
-        MOCK ? el('p', { class: 'mock-tag' }, 'MOCK result: nothing was read from the chain.') : '',
+        MOCK || mockPay
+          ? el('p', { class: 'mock-tag' }, 'MOCK result: nothing was read from the chain.')
+          : '',
       );
     } catch (e) {
       sayError(e);
@@ -930,7 +939,13 @@ async function payslipView([workerId, period]) {
         {},
         el('li', {}, 'Copy the timesheet text below.'),
         el('li', {}, 'Run it through any SHA-256 tool. You should get the hash shown here.'),
-        el('li', {}, 'Open the CIS reserve transaction. Its memo ends in the same hash.'),
+        el(
+          'li',
+          {},
+          'Check the CIS reserve payment’s reference with SDP: it is ',
+          el('code', { class: 'wrap' }, `cis-${period}-${slip.hash}`),
+          ', ending in the same hash.',
+        ),
       ),
       el('p', {}, 'Hash: ', el('code', { class: 'wrap' }, slip.hash)),
       el(
@@ -944,6 +959,13 @@ async function payslipView([workerId, period]) {
         {},
         'CIS reserve transaction: ',
         sigLink(slip.reserve_signature, slip.reserve_explorer),
+      ),
+      // Devnet check (board, 14:00): SDP keeps the reference on its own transfer record and
+      // does not write a memo, so we must not claim the hash is on chain.
+      el(
+        'p',
+        { class: 'aside' },
+        'The hash is stored with the SDP transfer reference, not in the on-chain memo. The transaction shows who was paid and how much.',
       ),
     ),
   );
