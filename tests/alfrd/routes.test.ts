@@ -374,6 +374,89 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(mem.saved().payruns.length, 1);
   });
 
+  // Audit fix 3: the kit keeps the refused payout intent payrun-<period> with its terms, so if the
+  // hours or expenses changed after a refusal, every retry would be TERMS_CHANGED for good.
+  test('after a refused payout, hours and expenses of that week are frozen until the retry', async () => {
+    setup({ execute: ['PROVIDER_ERROR'] });
+    const job = await api('POST', 'jobs', {
+      site_id: 'site_leeds_01',
+      client: 'Leeds Homes Ltd',
+      contract_pence: 100_000,
+    });
+    const expenses: string[] = [];
+    for (const n of [1, 2]) {
+      const x = await api('POST', 'expenses', {
+        worker_id: 'w_a',
+        job_id: job.body.id,
+        date: '2026-12-02',
+        amount_pence: 100 * n,
+        what: 'Fuel',
+      });
+      expenses.push(x.body.id);
+    }
+    const late = await api('POST', 'entries', {
+      worker_id: 'w_b',
+      date: '2026-12-05',
+      site_id: 'site_leeds_01',
+      task: 'Saturday',
+      time_in: '08:00',
+      time_out: '16:00',
+      break_minutes: 30,
+    });
+    assert.equal(late.status, 200, JSON.stringify(late.body));
+    await decideGolden();
+    const failed = await previewAndPay();
+    assert.equal(failed.status, 'failed');
+
+    const refusedAll = async (status: string) => {
+      for (const [path, body] of [
+        [`entries/${late.body.id}/approve`, { manager: 'M' }],
+        [`entries/${late.body.id}/reject`, { manager: 'M', reason: 'no' }],
+        [`expenses/${expenses[0]}/approve`, { manager: 'M' }],
+        [`expenses/${expenses[1]}/reject`, { manager: 'M', reason: 'no' }],
+      ] as const) {
+        const res = await api('POST', path, body);
+        assert.equal(res.status, 409, `${status} ${path}`);
+        assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+        assert.match(res.body.error.message, /Retry the failed run first/);
+        assert.equal(res.body.run.id, failed.id);
+        assert.equal(res.body.run.status, status);
+      }
+      const saved = mem.saved();
+      assert.equal(saved.entries.find((e) => e.id === late.body.id)!.status, 'submitted');
+      assert.ok(saved.expenses!.every((x) => x.status === 'submitted'));
+    };
+    await refusedAll('failed');
+    // Previewing the retry makes it a draft again, but nothing may change before it is paid.
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.run.hash, failed.hash);
+    assert.equal(preview.body.run.error.code, 'PROVIDER_ERROR', 'the refusal stays on the draft');
+    await refusedAll('draft');
+    const retry = await api('POST', `payruns/${failed.id}/pay`, { tokens: preview.body.tokens });
+    assert.equal(retry.status, 200, JSON.stringify(retry.body));
+    assert.equal(retry.body.status, 'pending');
+    assert.equal(retry.body.payout_reference, failed.payout_reference);
+    assert.equal(retry.body.error, undefined);
+    assert.equal(pay.calls.execute.length, 2);
+  });
+
+  test('a draft that was never sent does not freeze the week', async () => {
+    await decideGolden();
+    await api('POST', 'payruns/preview', { period: W49 });
+    await api('POST', 'entries', {
+      worker_id: 'w_b',
+      date: '2026-12-05',
+      site_id: 'site_leeds_01',
+      task: 'Saturday',
+      time_in: '08:00',
+      time_out: '16:00',
+      break_minutes: 30,
+    });
+    const res = await api('POST', 'entries/e_b_6/approve', { manager: 'M' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  });
+
   test('hours changed after the preview are refused before anything is sent', async () => {
     await decideGolden();
     const preview = await api('POST', 'payruns/preview', { period: W49 });
@@ -463,6 +546,20 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(unset.body.error.code, 'NOT_CONFIGURED');
 
     assert.equal((await api('POST', 'payruns/preview', { period: '2026-49' })).status, 400);
+  });
+
+  // Audit fix 5: over the kit's 100 test USDC batch cap, preview used to be an opaque 500.
+  test('a week over 100 test USDC is 400 BAD_AMOUNT and nothing is previewed', async () => {
+    const store = mem.saved();
+    store.workers[1]!.rate_pence = 300_000; // £3,000 a day × 4 days = £12,000
+    mem.save(store);
+    await decideGolden();
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'BAD_AMOUNT');
+    assert.match(res.body.error.message, /100 test USDC/);
+    assert.equal(pay.calls.preview, 0);
+    assert.deepEqual(mem.saved().payruns, []);
   });
 
   test('unknown runs, payslips and paths are 404', async () => {
@@ -877,6 +974,74 @@ describe('expenses and client invoices (issue #39)', () => {
     assert.ok(!a1!.expense_ids!.includes(pending));
   });
 
+  // Audit fix 1: expenses are outside the hash, so the hash alone can't tell pay that one changed.
+  test('an expense approved between preview and pay is TERMS_CHANGED, and nothing is sent', async () => {
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    await decideGolden();
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.run.totals.expenses_pence, undefined);
+    assert.equal((await api('POST', `expenses/${id}/approve`, { manager: 'M' })).status, 200);
+    const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+      tokens: preview.body.tokens,
+    });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.execute.length, 0);
+    assert.equal(mem.saved().payruns[0]!.status, 'draft');
+    // Preview again picks the expense up, and that run pays it.
+    const again = await api('POST', 'payruns/preview', { period: W49 });
+    assert.deepEqual(again.body.run.lines[0].expense_ids, [id]);
+    const sent = await api('POST', `payruns/${again.body.run.id}/pay`, {
+      tokens: again.body.tokens,
+    });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.deepEqual(pay.calls.execute.length, 1);
+  });
+
+  test('an expense rejected between preview and pay is TERMS_CHANGED too', async () => {
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    await decideGolden();
+    assert.equal((await api('POST', `expenses/${id}/approve`, { manager: 'M' })).status, 200);
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.body.run.totals.expenses_pence, 4250);
+    // A decided expense can't be decided again, so change the store directly.
+    const store = mem.saved();
+    store.expenses!.find((x) => x.id === id)!.status = 'rejected';
+    mem.save(store);
+    const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+      tokens: preview.body.tokens,
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.execute.length, 0);
+  });
+
+  test('0r: an expense approved after the batch was accepted never alters the stored run', async () => {
+    setup({ execute: ['RESERVE_FAILED'] });
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal(sent.status, 'partially_failed');
+    await api('GET', `payruns/${sent.id}`); // workers settle, the reserve stays failed
+    // The route refuses the decision while the run is partially_failed.
+    const refused = await api('POST', `expenses/${id}/approve`, { manager: 'M' });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error.code, 'RUN_IN_PROGRESS');
+    // Even if the store is changed behind the routes' back, the reserve retry refuses to go on.
+    const store = mem.saved();
+    store.expenses!.find((x) => x.id === id)!.status = 'approved';
+    mem.save(store);
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.preview, 1);
+    assert.equal(mem.saved().payruns[0]!.lines[0]!.expense_ids, undefined);
+  });
+
   test('bad expenses and jobs are refused', async () => {
     const jobId = await newJob();
     const base = { worker_id: 'w_a', job_id: jobId, date: '2026-12-02', what: 'Fuel' };
@@ -888,6 +1053,39 @@ describe('expenses and client invoices (issue #39)', () => {
     );
     assert.equal((await api('POST', 'jobs', { ...job, stages_pct: [50, 50, 10] })).status, 400);
     assert.equal((await api('POST', 'jobs', { ...job, site_id: 'site_nope' })).status, 404);
+  });
+
+  // Audit fix 5: the kit refuses an invoice over 100 test USDC (demoAmount in src/payments/values.ts).
+  test('a job whose stage is over 100 test USDC is refused, and exactly 100 is allowed', async () => {
+    const over = await api('POST', 'jobs', { ...job, contract_pence: 4_000_000 }); // middle £16,000
+    assert.equal(over.status, 400);
+    assert.equal(over.body.error.code, 'BAD_AMOUNT');
+    assert.match(over.body.error.message, /100 test USDC/);
+    assert.equal(((mem.saved() as ExtrasStore).jobs ?? []).length, 0);
+    const edge = await api('POST', 'jobs', {
+      ...job,
+      contract_pence: 2_500_000,
+      stages_pct: [40, 40, 20],
+    });
+    assert.equal(edge.status, 200, JSON.stringify(edge.body));
+  });
+
+  test('a final stage pushed over 100 test USDC by expenses is 400 and nothing is created', async () => {
+    const jobId = await newJob(); // final labour 300,001 p
+    for (const label of ['deposit', 'middle']) {
+      const inv = await api('POST', `jobs/${jobId}/invoices/${label}`, {});
+      await api('GET', `invoices/${inv.body.id}`); // MOCK: paid
+    }
+    const x = await addExpense(jobId, '2026-12-08', 700_000); // final = 1,000,001 p
+    assert.equal((await api('POST', `expenses/${x}/approve`, { manager: 'M' })).status, 200);
+    const res = await api('POST', `jobs/${jobId}/invoices/final`, {});
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'BAD_AMOUNT');
+    assert.equal(pay.calls.invoices.length, 2);
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.some((i) => i.id === `inv-${jobId}-final`),
+      false,
+    );
   });
 
   test('stages are 30/40/30 to the penny, and the final bills approved expenses', async () => {
@@ -987,15 +1185,67 @@ describe('expenses and client invoices (issue #39)', () => {
       'awaiting_payment',
     );
 
-    // A draft (created call refused) is not refreshed.
+    // A refused create stores nothing (audit fix 2), so there is nothing to refresh.
     const draftJob = await newJob();
     pay.createInvoice = async () => {
       throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
     };
     await api('POST', `jobs/${draftJob}/invoices/deposit`, {});
     const draft = await api('GET', `invoices/inv-${draftJob}-deposit`);
-    assert.equal(draft.body.status, 'draft');
+    assert.equal(draft.status, 404);
     assert.deepEqual(asked, [id]);
+  });
+
+  // Audit fix 2: a refused create used to leave a stored draft, which jobInvoices returns frozen.
+  test('a refused final invoice stores nothing, so expenses approved later still reach it', async () => {
+    const jobId = await newJob();
+    for (const label of ['deposit', 'middle']) {
+      const inv = await api('POST', `jobs/${jobId}/invoices/${label}`, {});
+      assert.equal(inv.status, 200, JSON.stringify(inv.body));
+      await api('GET', `invoices/${inv.body.id}`); // MOCK: paid
+    }
+    const create = pay.createInvoice!;
+    pay.createInvoice = async () => {
+      throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
+    };
+    const refused = await api('POST', `jobs/${jobId}/invoices/final`, {});
+    assert.equal(refused.status, 502);
+    const id = `inv-${jobId}-final`;
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.some((i) => i.id === id),
+      false,
+      'nothing was created, so nothing is stored',
+    );
+    const x = await addExpense(jobId, '2026-12-08', 1234);
+    assert.equal((await api('POST', `expenses/${x}/approve`, { manager: 'M' })).status, 200);
+    const final = (await api('GET', `jobs/${jobId}/invoices`)).body[2];
+    assert.equal(final.status, 'draft');
+    assert.equal(final.amount_pence, 300_001 + 1234);
+    assert.deepEqual(final.expense_ids, [x]);
+    pay.createInvoice = create;
+    const issued = await api('POST', `jobs/${jobId}/invoices/final`, {});
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    assert.equal(issued.body.amount_pence, 300_001 + 1234);
+    assert.equal(issued.body.reference, id, 'the retry reuses the reference');
+  });
+
+  test('a refused reissue of an expired stage keeps the expired row and its reference count', async () => {
+    setup({ invoice: 'expired' });
+    const jobId = await newJob();
+    const first = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal((await api('GET', `invoices/${first.body.id}`)).body.status, 'expired');
+    const create = pay.createInvoice!;
+    pay.createInvoice = async () => {
+      throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
+    };
+    assert.equal((await api('POST', `jobs/${jobId}/invoices/deposit`, {})).status, 502);
+    const kept = (mem.saved() as ExtrasStore).invoices!.find((i) => i.id === first.body.id)!;
+    assert.equal(kept.status, 'expired');
+    assert.equal(kept.reference, `inv-${jobId}-deposit`);
+    pay.createInvoice = create;
+    const again = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.reference, `inv-${jobId}-deposit-2`);
   });
 
   test('once the final invoice is out, its expenses are fixed', async () => {

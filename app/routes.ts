@@ -22,6 +22,7 @@ import {
   issuable,
   jobInvoices,
   putInvoice,
+  removeInvoice,
   type ClientInvoice,
   type ExtrasStore,
   type InvoiceStatus,
@@ -198,6 +199,19 @@ function reserveRetry(run: PayRun): boolean {
   );
 }
 
+/**
+ * Whether the store still gives the amounts a stored run was previewed (or sent) with. The hash
+ * covers hours only, so expenses (v1.4, outside the hash) are compared line by line as well.
+ */
+function sameTerms(run: PayRun, calc: Omit<PayRun, 'id' | 'status' | 'created_at'>): boolean {
+  const terms = (r: Pick<PayRun, 'lines' | 'totals'>) =>
+    JSON.stringify([
+      r.lines.map((l) => [l.worker_id, l.usdc, l.expense_ids ?? []]),
+      r.totals.expenses_pence ?? 0,
+    ]);
+  return calc.hash === run.hash && terms(calc) === terms(run);
+}
+
 function withStatus(run: PayRun, status: PayRunStatus): PayRun {
   const { error: _drop, ...rest } = run;
   return { ...rest, status };
@@ -246,6 +260,34 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       { run },
     );
   }
+  /**
+   * CONTRACT §8 (v1.4.2): the provider refused this week's payout. The kit keeps the intent
+   * payrun-<period> with the refused terms, so the retry must be the same request: until it is
+   * paid, no hours or expenses of the week may change. A failed run previewed again stays a
+   * draft that carries the refusal in `error`, and stays locked too.
+   */
+  function refusedRun(store: Store, week: string): PayRun | undefined {
+    return store.payruns.find(
+      (r) =>
+        r.period === week &&
+        (r.status === 'failed' || (r.status === 'draft' && r.error?.code === 'PROVIDER_ERROR')),
+    );
+  }
+  function retryFirst(run: PayRun): RouteError {
+    return new RouteError(
+      409,
+      'RUN_IN_PROGRESS',
+      `Retry the failed run first (same references); hours can't change until it's paid. Pay run ${run.id} for ${run.period} was refused by the provider.`,
+      { run },
+    );
+  }
+  /** Hours and expenses of `week` may change only while nothing for it was sent or refused. */
+  function assertWeekOpen(store: Store, week: string): void {
+    const running = inFlight(store, week);
+    if (running) throw runInProgress(running);
+    const refused = refusedRun(store, week);
+    if (refused) throw retryFirst(refused);
+  }
   function putRun(store: Store, run: PayRun): void {
     const i = store.payruns.findIndex((r) => r.id === run.id);
     if (i === -1) store.payruns.push(run);
@@ -279,9 +321,9 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     return locked(async () => {
       const store = io.load();
       const found = store.entries.find((e) => e.id === entryId);
-      // Changing hours while that week's money may be moving would make the paid hash a lie.
-      const running = found && inFlight(store, isoWeek(found.date));
-      if (running) throw runInProgress(running);
+      // Changing hours while that week's money may be moving would make the paid hash a lie, and
+      // after a refusal it would make the same-reference retry impossible.
+      if (found) assertWeekOpen(store, isoWeek(found.date));
       let entry: TimeEntry;
       try {
         entry = decideEntry(
@@ -309,11 +351,11 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const running = inFlight(store, week);
       if (running && reserveRetry(running)) {
         // 0r: no recalculation. The stored run keeps its id, references and status.
-        if (calcPayRun(store, week, running.reserve.wallet).hash !== running.hash)
+        if (!sameTerms(running, calcPayRun(store, week, running.reserve.wallet)))
           throw new RouteError(
             409,
             'TERMS_CHANGED',
-            `Approved hours for ${week} changed since the run was paid. Nothing will be resent.`,
+            `Approved hours or expenses for ${week} changed since the run was paid. Nothing will be resent.`,
           );
         const { payoutToken, reserveToken, balance } = await pay.previewRun(running);
         return { run: running, tokens: { payoutToken, reserveToken }, balance };
@@ -333,7 +375,9 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         (r) => r.period === week && (r.status === 'draft' || r.status === 'failed'),
       );
       const id = previous?.id ?? nextRunId(store, week);
-      const run: PayRun = { ...calc, id, status: 'draft', created_at: stamp() };
+      // A refused run keeps its refusal on the new draft, so the week stays locked (§8) until paid.
+      const refusal = previous?.error?.code === 'PROVIDER_ERROR' ? { error: previous.error } : {};
+      const run: PayRun = { ...calc, id, status: 'draft', ...refusal, created_at: stamp() };
       const { payoutToken, reserveToken, balance } = await pay.previewRun(run);
       putRun(store, run);
       io.save(store);
@@ -369,11 +413,12 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         throw badRequest(
           'tokens.payoutToken must be the preview token; "" is only for a reserve retry',
         );
-      if (calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
+      // Hours are in the hash; expenses are not, so sameTerms compares each leg's amount too.
+      if (!sameTerms(draft, calcPayRun(store, draft.period, draft.reserve.wallet)))
         throw new RouteError(
           409,
           'TERMS_CHANGED',
-          `Approved hours for ${draft.period} changed since the preview. Preview again.`,
+          `Approved hours or expenses for ${draft.period} changed since the preview. Preview again.`,
         );
       // Record that money may be moving before asking the provider, so a crash mid-call leaves
       // "unknown" (check status, never resend) rather than a draft someone could pay again.
@@ -470,8 +515,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const found = (store.expenses ?? []).find((x) => x.id === id);
       if (found) {
         const week = isoWeek(found.date);
-        const running = inFlight(store, week);
-        if (running) throw runInProgress(running);
+        assertWeekOpen(store, week);
         if (store.paid_keys[paidKey(found.worker_id, week)]) throw paidError(store, week);
       }
       const expense = decideExpense(
@@ -508,6 +552,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     return locked(async () => {
       const store: ExtrasStore = io.load();
       const draft = issuable(store, jobId, label);
+      const previous = (store.invoices ?? []).find((i) => i.id === draft.id);
       // As with pay (§8 4b): record "unknown" first, so a crash mid-call is never shown as unsent.
       putInvoice(store, { ...draft, status: 'unknown', created_at: stamp() });
       io.save(store);
@@ -517,7 +562,10 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       } catch (e) {
         const code = errorCode(e);
         if (code !== 'OUTCOME_UNKNOWN') {
-          putInvoice(store, draft);
+          // Nothing was created, so put back what was there before. A stored draft would be
+          // returned frozen by jobInvoices, and expenses approved later would miss the final.
+          if (previous) putInvoice(store, previous);
+          else removeInvoice(store, draft.id);
           io.save(store);
         }
         throw e;

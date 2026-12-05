@@ -35,3 +35,41 @@ test('penceToUsdc uses demo scale and rejects non-integers', () => {
   assert.equal(penceToUsdc(1), '0.000100');
   assert.throws(() => penceToUsdc(1.5), { code: 'BAD_AMOUNT' });
 });
+
+// Audit fix 5: the kit caps a payout batch at 100 test USDC (src/payments/payouts.ts, DEMO_MAX in
+// src/payments/values.ts), i.e. 1,000,000 pence at demo scale. Over it, calc throws a coded error.
+test('a batch over 100 test USDC is BAD_AMOUNT; exactly 100 is allowed', () => {
+  const store = goldenStore();
+  // w_a nets 69520 p; w_b has 4 approved days. 69520 + 4 × 232620 = 1,000,000 p = 100 test USDC.
+  store.workers[1]!.rate_pence = 232_620;
+  const run = calcPayRun(store, '2026-W49', RESERVE);
+  assert.equal(
+    run.lines.reduce((s, l) => s + l.net_pence, 0),
+    1_000_000,
+  );
+  store.workers[1]!.rate_pence = 232_621;
+  assert.throws(
+    () => calcPayRun(store, '2026-W49', RESERVE),
+    (e: Error & { code?: string }) => e.code === 'BAD_AMOUNT' && /100 test USDC/.test(e.message),
+  );
+});
+
+test('approved expenses count towards the 100 test USDC batch cap', () => {
+  const store = goldenStore();
+  store.workers[1]!.rate_pence = 232_620; // exactly at the cap
+  store.expenses = [
+    {
+      id: 'x_a_1',
+      worker_id: 'w_a',
+      job_id: 'job_1',
+      date: '2026-12-02',
+      amount_pence: 1,
+      what: 'Fuel',
+      status: 'approved',
+    },
+  ];
+  assert.throws(
+    () => calcPayRun(store, '2026-W49', RESERVE),
+    (e: Error & { code?: string }) => e.code === 'BAD_AMOUNT',
+  );
+});
