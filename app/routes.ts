@@ -292,8 +292,9 @@ export function createAlfrdRoutes(deps: RouteDeps) {
   function execute(runId: string, body: Record<string, unknown>) {
     const raw = body.tokens;
     const tokens = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
-    if (typeof tokens.payoutToken !== 'string' || tokens.payoutToken === '')
-      throw badRequest('tokens.payoutToken is required');
+    // An empty payoutToken is how previewRun says the batch was already accepted and only the
+    // reserve is left to send. Pass it through unchanged; app/pay sends nothing for it.
+    if (typeof tokens.payoutToken !== 'string') throw badRequest('tokens.payoutToken is required');
     if (typeof tokens.reserveToken !== 'string')
       throw badRequest('tokens.reserveToken is required');
     const approved: Tokens = {
@@ -324,7 +325,13 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       io.save(store);
       let run: PayRun;
       try {
-        run = withStatus(await pay.executeRun(draft, approved), 'pending');
+        const sent = await pay.executeRun(draft, approved);
+        // The batch was accepted, but the reserve can fail or be unknown. Keep that status and its
+        // error, so the run isn't shown as pending with the reason dropped.
+        run =
+          sent.status === 'partially_failed' || sent.status === 'unknown'
+            ? sent
+            : withStatus(sent, 'pending');
       } catch (e) {
         const code = errorCode(e) as PayErrorCode | null;
         const message = e instanceof Error ? e.message : 'Unexpected error';

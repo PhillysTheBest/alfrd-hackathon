@@ -408,6 +408,33 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal((await api('GET', `payslips/w_b/${W49}`)).status, 404);
   });
 
+  test('a reserve that fails after the batch is accepted keeps its status and reason', async () => {
+    const execute = pay.executeRun;
+    pay.executeRun = async (run, tokens) => ({
+      ...(await execute(run, tokens)),
+      status: 'partially_failed',
+      reserve: { ...run.reserve, status: 'failed' },
+      error: { code: 'PROVIDER_ERROR', message: 'CIS reserve: MOCK: refused' },
+    });
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal(sent.status, 'partially_failed');
+    assert.equal(sent.error?.message, 'CIS reserve: MOCK: refused');
+    assert.equal(mem.saved().payruns[0]!.status, 'partially_failed');
+  });
+
+  test('an empty payoutToken (batch already accepted, reserve left) reaches app/pay', async () => {
+    await decideGolden();
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+      tokens: { payoutToken: '', reserveToken: preview.body.tokens.reserveToken },
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(pay.calls.execute, [
+      { payoutToken: '', reserveToken: preview.body.tokens.reserveToken },
+    ]);
+  });
+
   test('preview errors: nothing approved, short of funds, no reserve wallet', async () => {
     const empty = await api('POST', 'payruns/preview', { period: W49 });
     assert.equal(empty.status, 400);
