@@ -39,7 +39,9 @@ export function settleRun(store: Store, run: PayRun, now: Date = new Date()): Pa
         run_id: run.id,
         signature: line.signature,
       };
-  const legs = [...run.lines.map((l) => l.status), run.reserve.status];
+  // With no CIS there is no reserve transfer (app/pay skips it), so the reserve isn't a leg.
+  const legs = run.lines.map((l) => l.status);
+  if (run.totals.cis_pence > 0) legs.push(run.reserve.status);
   if (legs.every((s) => DONE.has(s))) {
     run.status = 'paid';
     run.paid_at ??= now.toISOString();
