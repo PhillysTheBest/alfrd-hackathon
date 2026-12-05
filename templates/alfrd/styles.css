@@ -283,3 +283,131 @@ dd {
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* Phone-app layout (one commit: revert it to get the stacked page back). Phones only. */
+@media (max-width: 47.99rem) {
+  body {
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  }
+  main {
+    min-height: calc(100dvh - 4.5rem);
+    padding-bottom: 1rem;
+  }
+  footer {
+    padding-bottom: 1rem;
+  }
+  /* 1. Bottom tab bar with big tap targets. */
+  .tabs {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 5;
+    margin: 0;
+    padding: 0.4rem 0.5rem calc(0.4rem + env(safe-area-inset-bottom));
+    gap: 0.3rem;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -4px 16px rgb(0 0 0 / 0.06);
+  }
+  .tabs a {
+    display: grid;
+    place-items: center;
+    min-height: 3.2rem;
+    border: 0;
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+  /* 2. Approvals: a horizontal swipe stack, one day per card, with a counter. */
+  .approvals {
+    display: flex;
+    gap: 0.75rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    margin: 0 -0.25rem;
+    padding: 0.25rem 0.25rem 0.75rem;
+    counter-reset: day;
+  }
+  .approvals > li {
+    flex: 0 0 88%;
+    scroll-snap-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 16rem;
+    padding: 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    counter-increment: day;
+  }
+  .approvals > li::before {
+    content: 'Card ' counter(day) ' · swipe →';
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .approvals > li:last-child::before {
+    content: 'Card ' counter(day) ' (last)';
+  }
+  .approvals strong {
+    font-size: 1.15rem;
+  }
+  .approvals .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin-top: auto;
+  }
+  .approvals .actions button,
+  .approvals .reject-box button {
+    min-height: 3.4rem;
+    font-size: 1.05rem;
+  }
+  .approvals .reject-box {
+    display: grid;
+    gap: 0.5rem;
+  }
+  .approvals .reject-box[hidden] {
+    display: none;
+  }
+  /* 3. Pay run: compact worker cards and a sticky action bar above the tabs. */
+  .payrun tr {
+    border-radius: var(--radius);
+  }
+  .run-actions {
+    position: sticky;
+    bottom: calc(4.6rem + env(safe-area-inset-bottom));
+    z-index: 4;
+    box-shadow: 0 -6px 18px rgb(0 0 0 / 0.1);
+  }
+  .run-actions .big {
+    width: 100%;
+    min-height: 3.6rem;
+  }
+  .status {
+    font-size: 0.85rem;
+    padding: 0.25rem 0.65rem;
+  }
+  /* 4. Payslip: Verify and Explorer as large buttons. */
+  .verify-out,
+  .card .actions button {
+    width: 100%;
+  }
+  .card .actions button {
+    min-height: 3.4rem;
+    font-size: 1.05rem;
+  }
+  .card p > a.mono[target='_blank'] {
+    display: block;
+    margin-top: 0.4rem;
+    padding: 0.9rem 1rem;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+  }
+}
