@@ -22,6 +22,7 @@ import {
   issuable,
   jobInvoices,
   putInvoice,
+  removeInvoice,
   type ClientInvoice,
   type ExtrasStore,
   type InvoiceStatus,
@@ -522,6 +523,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     return locked(async () => {
       const store: ExtrasStore = io.load();
       const draft = issuable(store, jobId, label);
+      const previous = (store.invoices ?? []).find((i) => i.id === draft.id);
       // As with pay (§8 4b): record "unknown" first, so a crash mid-call is never shown as unsent.
       putInvoice(store, { ...draft, status: 'unknown', created_at: stamp() });
       io.save(store);
@@ -531,7 +533,10 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       } catch (e) {
         const code = errorCode(e);
         if (code !== 'OUTCOME_UNKNOWN') {
-          putInvoice(store, draft);
+          // Nothing was created, so put back what was there before. A stored draft would be
+          // returned frozen by jobInvoices, and expenses approved later would miss the final.
+          if (previous) putInvoice(store, previous);
+          else removeInvoice(store, draft.id);
           io.save(store);
         }
         throw e;

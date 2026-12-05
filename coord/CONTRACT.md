@@ -493,7 +493,7 @@ export interface Payslip {
 
 - Expense ids are `x_<worker id without "w_">_<n>`. An expense is decided once, like a time entry. Approving or rejecting one is refused with 409 `ALREADY_PAID` when its worker's week (`isoWeek(date)`) has a `paid_keys` entry, and with 409 `RUN_IN_PROGRESS` while that week's run is pending, unknown or partially_failed, because the expense would change a leg's amount after it was sent. It is also refused with 409 `ALREADY_INVOICED` once the job's final invoice has left `draft`.
 - Stages are issued in order: a stage can be issued only when the previous one is `paid` (409 `STAGE_ORDER`). A stage that is `awaiting_payment` or `paid` gives 409 `ALREADY_INVOICED`.
-- The invoice is saved as `unknown` before `createInvoice` is called (as §8 4b). If the call fails with anything but `OUTCOME_UNKNOWN`, it goes back to `draft`. Retrying reuses the same reference, and the kit dedupes it.
+- The invoice is saved as `unknown` before `createInvoice` is called (as §8 4b). If the call fails with anything but `OUTCOME_UNKNOWN`, nothing was created, so the stored row is put back as it was before the call: removed if there was none (the stage is computed as a `draft` again, so expenses approved later still reach the final), or the earlier `unknown`, `expired` or `canceled` row. Retrying reuses the same reference, and the kit dedupes it.
 - An `expired` or `canceled` stage is issued again under `${id}-2`, then `-3`, because the kit dedupes on the reference and would return the dead invoice. The invoice keeps its `id`.
 - `payment_url` is never stored or logged. A repeat call returns `null`; the UI says the link was already shown, and the operator reissues the stage once it expires if the link is lost.
 

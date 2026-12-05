@@ -1055,15 +1055,67 @@ describe('expenses and client invoices (issue #39)', () => {
       'awaiting_payment',
     );
 
-    // A draft (created call refused) is not refreshed.
+    // A refused create stores nothing (audit fix 2), so there is nothing to refresh.
     const draftJob = await newJob();
     pay.createInvoice = async () => {
       throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
     };
     await api('POST', `jobs/${draftJob}/invoices/deposit`, {});
     const draft = await api('GET', `invoices/inv-${draftJob}-deposit`);
-    assert.equal(draft.body.status, 'draft');
+    assert.equal(draft.status, 404);
     assert.deepEqual(asked, [id]);
+  });
+
+  // Audit fix 2: a refused create used to leave a stored draft, which jobInvoices returns frozen.
+  test('a refused final invoice stores nothing, so expenses approved later still reach it', async () => {
+    const jobId = await newJob();
+    for (const label of ['deposit', 'middle']) {
+      const inv = await api('POST', `jobs/${jobId}/invoices/${label}`, {});
+      assert.equal(inv.status, 200, JSON.stringify(inv.body));
+      await api('GET', `invoices/${inv.body.id}`); // MOCK: paid
+    }
+    const create = pay.createInvoice!;
+    pay.createInvoice = async () => {
+      throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
+    };
+    const refused = await api('POST', `jobs/${jobId}/invoices/final`, {});
+    assert.equal(refused.status, 502);
+    const id = `inv-${jobId}-final`;
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.some((i) => i.id === id),
+      false,
+      'nothing was created, so nothing is stored',
+    );
+    const x = await addExpense(jobId, '2026-12-08', 1234);
+    assert.equal((await api('POST', `expenses/${x}/approve`, { manager: 'M' })).status, 200);
+    const final = (await api('GET', `jobs/${jobId}/invoices`)).body[2];
+    assert.equal(final.status, 'draft');
+    assert.equal(final.amount_pence, 300_001 + 1234);
+    assert.deepEqual(final.expense_ids, [x]);
+    pay.createInvoice = create;
+    const issued = await api('POST', `jobs/${jobId}/invoices/final`, {});
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    assert.equal(issued.body.amount_pence, 300_001 + 1234);
+    assert.equal(issued.body.reference, id, 'the retry reuses the reference');
+  });
+
+  test('a refused reissue of an expired stage keeps the expired row and its reference count', async () => {
+    setup({ invoice: 'expired' });
+    const jobId = await newJob();
+    const first = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal((await api('GET', `invoices/${first.body.id}`)).body.status, 'expired');
+    const create = pay.createInvoice!;
+    pay.createInvoice = async () => {
+      throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
+    };
+    assert.equal((await api('POST', `jobs/${jobId}/invoices/deposit`, {})).status, 502);
+    const kept = (mem.saved() as ExtrasStore).invoices!.find((i) => i.id === first.body.id)!;
+    assert.equal(kept.status, 'expired');
+    assert.equal(kept.reference, `inv-${jobId}-deposit`);
+    pay.createInvoice = create;
+    const again = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.reference, `inv-${jobId}-deposit-2`);
   });
 
   test('once the final invoice is out, its expenses are fixed', async () => {

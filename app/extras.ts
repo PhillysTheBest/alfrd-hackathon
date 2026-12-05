@@ -213,3 +213,7 @@ export function putInvoice(store: ExtrasStore, invoice: ClientInvoice): void {
   if (i === -1) invoices.push(invoice);
   else invoices[i] = invoice;
 }
+
+export function removeInvoice(store: ExtrasStore, id: string): void {
+  store.invoices = (store.invoices ?? []).filter((x) => x.id !== id);
+}
