@@ -241,13 +241,20 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       // Changing hours while that week's money may be moving would make the paid hash a lie.
       const running = found && inFlight(store, isoWeek(found.date));
       if (running) throw runInProgress(running);
-      const entry = decideEntry(
-        store,
-        entryId,
-        reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
-        manager,
-        new Date(now()),
-      );
+      let entry: TimeEntry;
+      try {
+        entry = decideEntry(
+          store,
+          entryId,
+          reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
+          manager,
+          new Date(now()),
+        );
+      } catch (e) {
+        // A closed week: show the original payments, as every ALREADY_PAID body does (§9).
+        if (found && errorCode(e) === 'ALREADY_PAID') throw paidError(store, isoWeek(found.date));
+        throw e;
+      }
       io.save(store);
       return entry;
     });
@@ -422,7 +429,10 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     if (post && (m = /^payruns\/([A-Za-z0-9_-]{1,64})\/pay$/.exec(path)))
       return execute(m[1]!, await readBody(req));
     if (get && (m = /^payruns\/([A-Za-z0-9_-]{1,64})$/.exec(path))) return getRun(m[1]!);
-    if (get && (m = /^payslips\/([A-Za-z0-9_-]{1,64})\/([0-9W-]{8})(\/verify)?$/.exec(path)))
+    if (
+      get &&
+      (m = /^payslips\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,16})(\/verify)?$/.exec(path))
+    )
       return m[3] ? verify(m[1]!, period(m[2])) : payslip(m[1]!, period(m[2]));
     throw notFound();
   }

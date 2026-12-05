@@ -5,7 +5,7 @@
 import { explorer } from '../src/solana/transactions.ts';
 import { formatUnits, units } from '../src/payments/values.ts';
 import type { LegStatus, PayErrorCode, PayRun } from './core/types.ts';
-import type { Pay, Tokens } from './routes.ts';
+import type { LegCheck, Pay, Tokens } from './routes.ts';
 
 export class MockPayError extends Error {
   readonly code: PayErrorCode;
@@ -24,10 +24,17 @@ export interface MockPayOptions {
   settle?: LegStatus;
   /** Worker ids whose legs fail on refresh. */
   failWorkers?: string[];
+  /** Stands in for the chain check. Default: every leg matches. */
+  verify?: (signature: string, destination: string, usdc: string) => Promise<LegCheck>;
 }
 
 export interface MockPay extends Pay {
-  calls: { preview: number; execute: Tokens[]; refresh: number; verify: number };
+  calls: {
+    preview: number;
+    execute: Tokens[];
+    refresh: number;
+    verify: { signature: string; destination: string; usdc: string }[];
+  };
 }
 
 const SIG_TAIL = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -35,7 +42,7 @@ const mockSignature = (leg: number) => '1'.repeat(63) + SIG_TAIL[leg % SIG_TAIL.
 
 export function createMockPay(options: MockPayOptions = {}): MockPay {
   const outcomes = [...(options.execute ?? [])];
-  const calls: MockPay['calls'] = { preview: 0, execute: [], refresh: 0, verify: 0 };
+  const calls: MockPay['calls'] = { preview: 0, execute: [], refresh: 0, verify: [] };
   const total = (run: PayRun) =>
     run.lines.reduce((sum, l) => sum + units(l.usdc), 0n) +
     (run.totals.cis_pence > 0 ? units(run.reserve.usdc) : 0n);
@@ -88,8 +95,9 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
             : run.reserve,
       };
     },
-    async verifyLeg(signature) {
-      calls.verify++;
+    async verifyLeg(signature, destination, usdc) {
+      calls.verify.push({ signature, destination, usdc });
+      if (options.verify) return options.verify(signature, destination, usdc);
       return { matchesExpected: true, rejections: [], explorer: explorer(signature) };
     },
   };
