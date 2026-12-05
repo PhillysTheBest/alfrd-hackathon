@@ -11,7 +11,7 @@ import { createHandler, type WebDeps } from '../examples/alfrd-kit/handler.ts';
 import { createEvidenceStore } from '../examples/alfrd-kit/evidence.ts';
 import { createIntentStore } from '../examples/alfrd-kit/intents.ts';
 import { openBrowser } from '../examples/alfrd-kit/launch.ts';
-import { createMockPay, type MockPayOptions } from './mock-pay.ts';
+import { createMockPay, MOCK_OUTCOMES, type MockOutcome } from './mock-pay.ts';
 import { createKitPay } from './pay/index.ts';
 import { ALFRD_PREFIX, createAlfrdRoutes } from './routes.ts';
 
@@ -90,14 +90,21 @@ await run(async () => {
 
   const mockPay = process.env.ALFRD_PAY === 'mock';
   // Mock only: outcomes for successive pay calls, e.g. ALFRD_MOCK_EXECUTE=OUTCOME_UNKNOWN,accept
+  // or ALFRD_MOCK_EXECUTE=RESERVE_FAILED (batch accepted, CIS reserve refused, then Retry CIS reserve).
   const mockExecute = (process.env.ALFRD_MOCK_EXECUTE ?? '')
     .split(',')
     .map((s) => s.trim())
-    .filter((s) => s !== '') as NonNullable<MockPayOptions['execute']>;
+    .filter((s) => s !== '');
+  if (mockPay)
+    for (const outcome of mockExecute)
+      if (!MOCK_OUTCOMES.includes(outcome as MockOutcome))
+        throw new Error(
+          `ALFRD_MOCK_EXECUTE: unknown outcome ${outcome}. Use ${MOCK_OUTCOMES.join(', ')}.`,
+        );
   const alfrd = createAlfrdRoutes({
     // Without SDP set up, every kit pay call answers NOT_CONFIGURED and sends nothing.
     pay: mockPay
-      ? createMockPay({ execute: mockExecute })
+      ? createMockPay({ execute: mockExecute as MockOutcome[] })
       : createKitPay({ ...payments, projectId, intents }),
     reserveWallet: (process.env.ALFRD_TAX_RESERVE_ADDRESS ?? '').trim(),
     mockPay,

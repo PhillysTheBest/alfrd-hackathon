@@ -549,6 +549,197 @@ describe('payslip verify (CONTRACT §9)', () => {
   });
 });
 
+// Already covered above: 0 for unknown, 1 (ALREADY_PAID + paid[]), 3, 4 (draft), 4a for unknown,
+// 5 TERMS_CHANGED / PROVIDER_ERROR / OUTCOME_UNKNOWN / accepted, 6 paid and partially_failed.
+// These add the rest, all through the HTTP routes with the MOCK app/pay.
+describe('CONTRACT §8 branches', () => {
+  const pending = () => setup({ settle: 'processing' });
+
+  async function reserveFailed(): Promise<PayRun> {
+    setup({ execute: ['RESERVE_FAILED'] });
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal(sent.status, 'partially_failed');
+    return sent;
+  }
+
+  test('0: a pending run blocks a new preview and returns the run', async () => {
+    pending();
+    await decideGolden();
+    const sent = await previewAndPay();
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+    assert.equal(res.body.run.id, sent.id);
+    assert.equal(res.body.run.status, 'pending');
+    assert.equal(pay.calls.preview, 1);
+  });
+
+  test('0: a partially_failed run with a failed worker leg blocks a new preview', async () => {
+    setup({ failWorkers: ['w_b'] });
+    await decideGolden();
+    const sent = await previewAndPay();
+    await api('GET', `payruns/${sent.id}`);
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+    assert.equal(res.body.run.status, 'partially_failed');
+    assert.equal(pay.calls.preview, 1);
+  });
+
+  test('5: RESERVE_FAILED keeps partially_failed, the reserve failed and the reason', async () => {
+    const sent = await reserveFailed();
+    assert.equal(sent.reserve.status, 'failed');
+    assert.equal(sent.reserve.signature, undefined);
+    assert.deepEqual(sent.error, { code: 'PROVIDER_ERROR', message: 'MOCK: CIS reserve refused' });
+    assert.deepEqual(
+      sent.lines.map((l) => l.status),
+      ['processing', 'processing'],
+    );
+    assert.equal(mem.saved().payruns[0]!.status, 'partially_failed');
+  });
+
+  test('0r: worker legs not settled yet → RUN_IN_PROGRESS for preview and pay', async () => {
+    const sent = await reserveFailed();
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+    const payRes = await api('POST', `payruns/${sent.id}/pay`, {
+      tokens: { payoutToken: '', reserveToken: 'MOCK-reserve-1' },
+    });
+    assert.equal(payRes.status, 409);
+    assert.equal(payRes.body.error.code, 'RUN_IN_PROGRESS');
+    assert.equal(pay.calls.execute.length, 1);
+  });
+
+  test('6 then 0r: workers settle, the reserve stays failed, and the reserve-only retry pays', async () => {
+    const sent = await reserveFailed();
+    const settled = await api('GET', `payruns/${sent.id}`);
+    assert.equal(settled.body.status, 'partially_failed');
+    assert.deepEqual(
+      settled.body.lines.map((l: { status: string }) => l.status),
+      ['confirmed', 'confirmed'],
+    );
+    assert.equal(settled.body.reserve.status, 'failed');
+    assert.equal(settled.body.reserve.signature, undefined);
+    assert.deepEqual(Object.keys(mem.saved().paid_keys).sort(), ['w_a:2026-W49', 'w_b:2026-W49']);
+
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.run.id, sent.id);
+    assert.equal(preview.body.run.status, 'partially_failed');
+    assert.equal(preview.body.run.reserve.reference, sent.reserve.reference);
+    assert.equal(preview.body.run.hash, GOLDEN_HASH);
+    assert.equal(preview.body.tokens.payoutToken, '');
+    assert.notEqual(preview.body.tokens.reserveToken, '');
+
+    const retry = await api('POST', `payruns/${sent.id}/pay`, { tokens: preview.body.tokens });
+    assert.equal(retry.status, 200, JSON.stringify(retry.body));
+    assert.equal(retry.body.status, 'pending');
+    assert.equal(retry.body.error, undefined);
+    assert.deepEqual(pay.calls.execute[1], preview.body.tokens);
+
+    const done = await api('GET', `payruns/${sent.id}`);
+    assert.equal(done.body.status, 'paid');
+    assert.equal(done.body.reserve.status, 'confirmed');
+    assert.ok(done.body.reserve.signature);
+    assert.equal(mem.saved().payruns.length, 1);
+    assert.equal(pay.calls.execute.length, 2);
+  });
+
+  test('0r: hours changed since the run was paid → TERMS_CHANGED, nothing previewed', async () => {
+    const sent = await reserveFailed();
+    await api('GET', `payruns/${sent.id}`);
+    // A paid week is closed for approvals, so change the store directly.
+    const store = mem.saved();
+    store.entries.find((e) => e.id === 'e_b_4')!.status = 'approved';
+    mem.save(store);
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.preview, 1);
+  });
+
+  test('0r: pay with a non-empty payoutToken is 400 and sends nothing', async () => {
+    const sent = await reserveFailed();
+    await api('GET', `payruns/${sent.id}`);
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    const res = await api('POST', `payruns/${sent.id}/pay`, {
+      tokens: { payoutToken: 'MOCK-payout-1', reserveToken: preview.body.tokens.reserveToken },
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.code, 'BAD_REQUEST');
+    assert.equal(pay.calls.execute.length, 1);
+    assert.equal(mem.saved().payruns[0]!.status, 'partially_failed');
+  });
+
+  test('4a: paying a failed run is NOT_PREVIEWED and sends nothing', async () => {
+    setup({ execute: ['PROVIDER_ERROR'] });
+    await decideGolden();
+    const failed = await previewAndPay();
+    const res = await api('POST', `payruns/${failed.id}/pay`, {
+      tokens: { payoutToken: 'MOCK-payout-1', reserveToken: 'MOCK-reserve-1' },
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'NOT_PREVIEWED');
+    assert.equal(pay.calls.execute.length, 1);
+  });
+
+  test('4a: paying a pending run is RUN_IN_PROGRESS and sends nothing', async () => {
+    pending();
+    await decideGolden();
+    const sent = await previewAndPay();
+    const res = await api('POST', `payruns/${sent.id}/pay`, {
+      tokens: { payoutToken: 'MOCK-payout-1', reserveToken: 'MOCK-reserve-1' },
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+    assert.equal(res.body.run.status, 'pending');
+    assert.equal(pay.calls.execute.length, 1);
+  });
+
+  test('4b: the run is saved as unknown before app/pay is called', async () => {
+    await decideGolden();
+    const execute = pay.executeRun;
+    let during: PayRun | undefined;
+    pay.executeRun = async (run, tokens) => {
+      during = structuredClone(mem.saved().payruns[0]);
+      return execute(run, tokens);
+    };
+    await previewAndPay();
+    assert.equal(during?.status, 'unknown');
+    assert.equal(during?.error?.code, 'OUTCOME_UNKNOWN');
+    assert.equal(mem.saved().payruns[0]!.status, 'pending');
+  });
+
+  test('5: kit repeated → ALREADY_PAID with paid[], and no second payment', async () => {
+    setup({ execute: ['ALREADY_PAID'] });
+    await decideGolden();
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+      tokens: preview.body.tokens,
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'ALREADY_PAID');
+    assert.ok(Array.isArray(res.body.paid));
+    assert.equal(res.body.run.id, preview.body.run.id);
+    // Kept in flight so Check status reads the original result back; never a payable draft.
+    assert.equal(mem.saved().payruns[0]!.status, 'pending');
+    assert.equal(pay.calls.execute.length, 1);
+  });
+
+  test('6: legs still processing keep the run pending, with nothing written to paid_keys', async () => {
+    pending();
+    await decideGolden();
+    const sent = await previewAndPay();
+    const res = await api('GET', `payruns/${sent.id}`);
+    assert.equal(res.body.status, 'pending');
+    assert.ok(res.body.lines.every((l: { signature?: string }) => l.signature));
+    assert.deepEqual(mem.saved().paid_keys, {});
+    assert.equal(mem.saved().payruns[0]!.status, 'pending');
+  });
+});
+
 describe('expenses and client invoices (issue #39)', () => {
   const job = { site_id: 'site_leeds_01', client: 'Leeds Homes Ltd', contract_pence: 1_000_001 };
   async function newJob(): Promise<string> {
