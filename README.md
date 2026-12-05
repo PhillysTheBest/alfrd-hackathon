@@ -4,16 +4,16 @@
 
 ### Proof on devnet
 
-|                                                                        |                                                                                                |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Pay run, week 2026-W49: Worker A                                       | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
-| Pay run, week 2026-W49: Worker B                                       | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
-| CIS tax reserve (timesheet hash stored with the SDP payment reference) | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
-| Repeat attempt (refused, no second transaction)                        | Shown in the video at `TODO mm:ss`                                                             |
-| Failed run then safe retry                                             | `TODO: paste retry signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet) |
-| Demo video (2 min)                                                     | `TODO: link`                                                                                   |
+|                                                                                            |                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pay run, week 2026-W49: Worker A (6.952000 test USDC)                                      | `4X8WzggkZiNBisnkrNepRHZBQmCPMKtbHhtBxgnk3ycws4P6A8fLkL8wcaTDT1GM862A8bFbbvWZSjGoV9N96BAp` · [Explorer](https://explorer.solana.com/tx/4X8WzggkZiNBisnkrNepRHZBQmCPMKtbHhtBxgnk3ycws4P6A8fLkL8wcaTDT1GM862A8bFbbvWZSjGoV9N96BAp?cluster=devnet) |
+| Pay run, week 2026-W49: Worker B (7.200000 test USDC)                                      | Same transaction as Worker A: SDP paid the batch in one settlement                                                                                                                                                                              |
+| CIS tax reserve, 1.738000 test USDC (timesheet hash stored with the SDP payment reference) | `4z9WwpUnnh98dwa1Mw8ani9gmu7X8BWmqWRBWiCZtdmPh4NDUBwGrWs5gRHMShJzBkJvBp4ucMukzvgvzg9bmW43` · [Explorer](https://explorer.solana.com/tx/4z9WwpUnnh98dwa1Mw8ani9gmu7X8BWmqWRBWiCZtdmPh4NDUBwGrWs5gRHMShJzBkJvBp4ucMukzvgvzg9bmW43?cluster=devnet) |
+| Repeat attempt (refused, no second transaction)                                            | Shown in the video at `TODO mm:ss`                                                                                                                                                                                                              |
+| Failed run then safe retry                                                                 | `TODO: paste retry signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)                                                                                                                                                  |
+| Demo video (2 min)                                                                         | `TODO: link`                                                                                                                                                                                                                                    |
 
-Paste each signature here once it's confirmed. Judges look these up.
+Paid once on 2026-12-05 at 14:29 UTC (SDP batch `xbatch_8d453c27-03a3-40b0-88ef-d44b3cc7f493`). All three legs are finalized, and `npm run inspect` reports `matchesExpected: true` for each amount. Previewing W49 again was refused with 409 ALREADY_PAID, and the employer balance fell by exactly 15.89.
 
 > Construction subcontractors wait weeks to be paid for hours that were often tracked on paper.
 > alfrd tracks the hours daily and pays automatically on Solana, with proof.
