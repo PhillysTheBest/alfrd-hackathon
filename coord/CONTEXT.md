@@ -70,7 +70,7 @@ The roles above were assigned in the order the logins were given. The lead can s
 | By     | Milestone                                                                                                                                 |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | T+0:20 | Types merged. SDP setup green on every clone (`npm run setup -- check`). Employer funded, reserve wallet created, addresses on the board. |
-| T+0:45 | Memo check done (kit transfer reference visible on Explorer). Golden test green. All four screens on mock JSON.                           |
+| T+0:45 | Memo check done (result: reference not on chain, CONTRACT §4). Golden test green. All four screens on mock JSON.                          |
 | T+1:30 | Routes live. Full path on devnet through the UI. First real signatures in the README.                                                     |
 | T+2:00 | Refused and retry case working. Two dry runs of the video script.                                                                         |
 | T+2:30 | Record. Submit (video, public repo, signatures).                                                                                          |
