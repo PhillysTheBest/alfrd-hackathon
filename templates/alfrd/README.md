@@ -33,3 +33,32 @@ The layout is phone-first, because workers and site managers use it on site.
 - [ ] Refreshing at any point shows the same state (it's read from the API, not kept in page state).
 - [ ] A double click on Approve and pay sends one request (the button is disabled on the first click, and the server is the backstop).
 - [ ] No key or token in the page source or `localStorage`.
+
+## Running the mock screens (now)
+
+The kit's handler serves only a fixed list of template files, so `/template/alfrd/` is not served until `app/server.ts` serves this folder. Until then:
+
+```
+node templates/alfrd/dev-server.js
+# http://localhost:8788/template/alfrd/?mock=1#manager
+```
+
+The mock starts on the golden week (CONTRACT §5) with `e_a_5`, `e_b_4` and `e_b_5` still submitted. Approve `e_a_5` and `e_b_5` and reject `e_b_4` ("not on site") and the preview matches §5 exactly: hash `1ae16ddf…e543`, 6.952 + 7.200 + 1.738 = **15.89** test USDC. Mock signatures start with `MOCK` and are never shown as Explorer links. **Reset mock data** in the footer starts again.
+
+Add `&scenario=` to force each state in CONTRACT §8: `fail` (failed, then Retry succeeds), `unknown` (no retry, Check status), `partial` (w_b fails, partially_failed), `insufficient` (402 at preview).
+
+| File            | What                                                                    |
+| --------------- | ----------------------------------------------------------------------- |
+| `index.html`    | Shell, tabs, MOCK DATA badge                                            |
+| `app.js`        | Router and the four views. Calls only `/api/alfrd/*` (or `mock.js`)     |
+| `mock.js`       | In-browser stand-in for CONTRACT §9, calc and hash per §3 and §4        |
+| `mock/*.json`   | Golden seed: workers, sites, entries                                    |
+| `styles.css`    | Phone-first styles on top of `../shared/base.css`                       |
+| `dev-server.js` | Static server for mock mode only. Delete once `app/server.ts` serves us |
+
+### What the live server needs to give the screens
+
+- Serve `templates/alfrd/` (including `mock/*.json`) and `templates/shared/` at `/template/alfrd/` and `/template/shared/`.
+- 409 `ALREADY_PAID` from preview or pay: the screens read `error.links` as `[{ worker_id, signature, explorer }]`. CONTRACT §9 says "+ links" without a shape; this is the shape assumed.
+- `POST /payruns/preview` returns `balance` as a decimal USDC string.
+- A `draft` run read back by `GET /payruns/:id` has no tokens, so after a refresh the screen offers **Preview again** (same references).

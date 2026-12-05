@@ -1,0 +1,18 @@
+[
+  {
+    "id": "w_a",
+    "name": "Worker A",
+    "wallet": "MOCKwa11etAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "rate_type": "hourly",
+    "rate_pence": 2200,
+    "cis_status": "registered"
+  },
+  {
+    "id": "w_b",
+    "name": "Worker B",
+    "wallet": "MOCKwa11etBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "rate_type": "day",
+    "rate_pence": 18000,
+    "cis_status": "gross"
+  }
+]
