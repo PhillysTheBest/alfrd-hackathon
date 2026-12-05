@@ -12,6 +12,8 @@ Plain TypeScript, run directly by Node 22.18+. It has no dependencies and **no S
 | `hash.ts`                          | `canonicalText(run)`, `timesheetHash(text)` with `node:crypto`, and `references(period, hash)` returning `{ payout, worker(id), reserve }` (CONTRACT §4, §7)  |
 | `store.ts`                         | `load()` and `save()` for `ALFRD_DATA_DIR/store.json`. Writes a temp file, then renames. `paidKey(worker_id, period)`.                                        |
 | `payslip.ts`                       | `payslipFor(store, worker_id, period)` (CONTRACT §9)                                                                                                          |
+| `entries.ts`                       | `createEntry(store, input)`: BAD_TIME, BAD_DATE, NOT_FOUND, DUPLICATE_DAY (CONTRACT §9)                                                                       |
+| `runs.ts`                          | `nextRunId`, `alreadyPaid` (§8 step 1), `settleRun` (§8 step 6: paid_keys per confirmed leg, run status from legs), `attention` (§9)                          |
 | `../../tests/alfrd/golden.test.ts` | CONTRACT §5, exact pence, USDC strings and hash                                                                                                               |
 | `../../tests/alfrd/calc.test.ts`   | the edge cases below                                                                                                                                          |
 
