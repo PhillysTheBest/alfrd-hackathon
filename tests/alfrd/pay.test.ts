@@ -572,3 +572,106 @@ test('an intent left "submitted" by a crash is treated as unknown and never rese
     await t.cleanup();
   }
 });
+
+// CONTRACT v1.4 client invoices: a stage is one SDP payment request, idempotent by reference.
+const INVOICE_POST = '/v1/payments/requests';
+const stage = { reference: 'inv-job_1-1', usdc: '3.000000' };
+
+test('createInvoice creates one SDP payment request and shows the payer link once', async () => {
+  const t = await setup();
+  try {
+    assert.deepEqual(await t.pay.invoiceStatus(stage), { status: 'draft' });
+    const first = await t.pay.createInvoice(stage);
+    assert.equal(first.invoice_id, 'inv_1');
+    assert.equal(first.status, 'awaiting_payment');
+    assert.equal(first.repeated, false);
+    assert.ok(Date.parse(first.expires_at ?? '') > Date.now());
+    assert.match(first.payment_url ?? '', /\/pay\/secret-link-token$/);
+    const posts = t.sdp.posts.filter((p) => p.path === INVOICE_POST);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0]!.body.amount, '3.000000');
+
+    // Same reference again: nothing new is created, and the link is not handed out again.
+    const again = await t.pay.createInvoice(stage);
+    assert.equal(again.expires_at, first.expires_at);
+    delete again.expires_at;
+    assert.deepEqual(again, {
+      invoice_id: 'inv_1',
+      payment_url: null,
+      status: 'awaiting_payment',
+      repeated: true,
+    });
+    assert.equal(t.sdp.posts.filter((p) => p.path === INVOICE_POST).length, 1);
+
+    assert.deepEqual(await t.pay.invoiceStatus(stage), {
+      status: 'awaiting_payment',
+      invoice_id: 'inv_1',
+    });
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('createInvoice refuses the same reference with a different amount', async () => {
+  const t = await setup();
+  try {
+    await t.pay.createInvoice(stage);
+    await rejectsWith(t.pay.createInvoice({ ...stage, usdc: '3.500000' }), 'TERMS_CHANGED');
+    assert.equal(t.sdp.posts.filter((p) => p.path === INVOICE_POST).length, 1);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an invoice whose outcome is unknown is checked, never created again', async () => {
+  let fail = true;
+  const t = await setup({
+    client: (inner) => ({
+      ...inner,
+      post: async (path, body, key) => {
+        if (path === INVOICE_POST && fail) {
+          fail = false;
+          throw new Error('socket hang up');
+        }
+        return inner.post(path, body, key);
+      },
+    }),
+  });
+  try {
+    await rejectsWith(t.pay.createInvoice(stage), 'OUTCOME_UNKNOWN');
+    assert.deepEqual(await t.pay.invoiceStatus(stage), { status: 'unknown' });
+    await rejectsWith(t.pay.createInvoice(stage), 'OUTCOME_UNKNOWN');
+    assert.equal(t.sdp.posts.filter((p) => p.path === INVOICE_POST).length, 0);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('invoiceStatus reports a paid invoice with the signature of the transfer that paid it', async () => {
+  const t = await setup({
+    client: (inner) => ({
+      ...inner,
+      get: async (path) => {
+        const r = (await inner.get(path)) as Record<string, unknown>;
+        return path === '/v1/payments/requests/inv_1'
+          ? { ...r, status: 'paid', fulfilledByTransferId: 'xfr1' }
+          : r;
+      },
+    }),
+  });
+  try {
+    // The fake SDP only knows transfer xfr1 once something was sent.
+    const run = goldenRun();
+    const tokens = await t.pay.previewRun(run);
+    await t.pay.executeRun(run, tokens);
+    t.sdp.settle();
+    await t.pay.createInvoice(stage);
+    const state = await t.pay.invoiceStatus(stage);
+    assert.equal(state.status, 'paid');
+    assert.equal(state.invoice_id, 'inv_1');
+    assert.equal(state.transfer_status, 'finalized');
+    assert.equal(state.signature, sig);
+  } finally {
+    await t.cleanup();
+  }
+});
