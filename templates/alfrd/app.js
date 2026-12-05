@@ -597,7 +597,7 @@ function renderRun(run, workers) {
       ),
       el(
         'td',
-        { colspan: '5', 'data-label': 'SDP reference' },
+        { colspan: '5', 'data-label': 'Reference (SDP)' },
         el('small', { class: 'mono wrap' }, run.reserve.reference),
       ),
       el('td', { 'data-label': 'Net' }, el('strong', {}, gbp(run.totals.cis_pence))),
@@ -684,6 +684,23 @@ function renderRun(run, workers) {
   return node;
 }
 
+function payButton(run, held, workers, label) {
+  const pay = el('button', { type: 'button', class: 'primary big' }, label);
+  pay.addEventListener('click', async () => {
+    busy(pay, 'Sending…'); // disabled on the first click; the server is the backstop
+    heldTokens = null;
+    try {
+      await post(`/payruns/${run.id}/pay`, { tokens: held });
+    } catch (e) {
+      if (e.code === 'ALREADY_PAID')
+        return view.replaceChildren(alreadyPaid(run.period, e, workers));
+      sayError(e);
+    }
+    route(true);
+  });
+  return pay;
+}
+
 function sumUsdc(values) {
   const base = values.reduce((t, v) => {
     const [w, f = ''] = v.split('.');
@@ -713,23 +730,19 @@ function runActions(run, workers, totalUsdc) {
         );
         break;
       }
-      const pay = el(
-        'button',
-        { type: 'button', class: 'primary big' },
-        `Approve and pay ${money(totalUsdc)} test USDC`,
-      );
-      pay.addEventListener('click', async () => {
-        busy(pay, 'Sending…'); // disabled on the first click; the server is the backstop
-        heldTokens = null;
-        try {
-          await post(`/payruns/${run.id}/pay`, { tokens: held });
-        } catch (e) {
-          if (e.code === 'ALREADY_PAID')
-            return view.replaceChildren(alreadyPaid(run.period, e, workers));
-          sayError(e);
-        }
-        route(true);
-      });
+      // v1.2: an empty payoutToken means only the CIS reserve is sent.
+      if (held.payoutToken === '') {
+        box.append(
+          payButton(
+            run,
+            held,
+            workers,
+            `Approve and pay CIS reserve ${money(run.reserve.usdc)} test USDC`,
+          ),
+        );
+        break;
+      }
+      const pay = payButton(run, held, workers, `Approve and pay ${money(totalUsdc)} test USDC`);
       box.append(
         el(
           'p',
@@ -772,6 +785,32 @@ function runActions(run, workers, totalUsdc) {
       );
       break;
     case 'partially_failed': {
+      // CONTRACT v1.2 §8 0r: every worker is paid and only the reserve failed → retry the reserve
+      // with the SAME cis- reference (preview gives payoutToken "").
+      const workersDone = run.lines.every(
+        (l) => l.status === 'confirmed' || l.status === 'finalized',
+      );
+      if (workersDone && run.reserve.status === 'failed') {
+        const held = heldTokens?.runId === run.id ? heldTokens.tokens : null;
+        box.append(
+          el('p', {}, el('strong', {}, 'Every worker is paid. The CIS reserve transfer failed.')),
+          run.error?.message ? el('p', { class: 'error-text' }, run.error.message) : '',
+          ...(held
+            ? [
+                payButton(
+                  run,
+                  held,
+                  workers,
+                  `Approve and pay CIS reserve ${money(run.reserve.usdc)} test USDC`,
+                ),
+              ]
+            : again(
+                'Retry CIS reserve',
+                'Uses the same cis- reference, so the reserve can’t be paid twice. Workers are not paid again.',
+              )),
+        );
+        break;
+      }
       const failed = run.lines.filter((l) => l.status === 'failed');
       const refresh = el('button', { type: 'button', class: 'primary' }, 'Refresh');
       refresh.addEventListener('click', () => (busy(refresh, 'Checking…'), route(true)));
