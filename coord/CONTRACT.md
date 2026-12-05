@@ -2,7 +2,7 @@
 
 This is the one agreement between the parts: `templates/alfrd/` (screens), `app/server.ts` + `app/routes.ts` (HTTP), `app/core/` (pay engine and store) and `app/pay/` (payments through the starter kit's SDP calls). If you need something different, **edit this file in a PR first, bump the version line, then post on the board** tagging whoever it affects. Don't change a shape silently in code.
 
-Status: **draft v1.3** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
+Status: **draft v1.4** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, v1.4 the 30% CIS scenario, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
 
 ---
 
@@ -17,7 +17,7 @@ Status: **draft v1.3** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve
 | Time worked          | **minutes**                                                                                                                                                                                                                   | integer                          |
 | Dates                | `YYYY-MM-DD`, Europe/London local date                                                                                                                                                                                        | string                           |
 | Pay period           | ISO week, `YYYY-Www`, e.g. `2026-W49` (Mon 2026-11-30 to Sun 2026-12-06)                                                                                                                                                      | string                           |
-| CIS rate             | whole percent: `0`, `20` or `30`                                                                                                                                                                                              | integer                          |
+| CIS rate             | whole percent: `0` (gross), `20` (registered) or `30` (unregistered), per worker from `cis_status` (§2, §5b)                                                                                                                  | integer                          |
 
 No floats anywhere money is touched. Every rounding step is a floor on integers and is written out below.
 
@@ -208,6 +208,28 @@ sha256 = 1ae16ddf8df1d02a54d948544711b894c5fc3866deb4b8046582e56f35ace543
 ```
 
 `app/core` must reproduce this exactly in `tests/alfrd/golden.test.ts` (run by `npm test`). If you change §3 or §4, this hash changes, and you update it here in the same PR.
+
+### 5b. Second scenario: a worker on 30% CIS (week `2026-W51`)
+
+A separate check that a second worker with a deduction is taken at their own rate. It does not replace or change the golden run above. CIS rates follow HMRC: `gross` 0%, `registered` (verified) 20%, `unregistered` (unverified or not registered) 30%, set per worker by `cis_status` (§2). The rounding is §3's, unchanged: `cis = floor(gross × cis_pct / 100)`, so a part penny of CIS stays with the worker.
+
+Same site and break (30 min). Worker A and Worker B as §5, two weeks later: Worker A works the same five days, Worker B works Mon to Thu (all approved). New worker:
+
+| Worker   | id    | Rate                      | CIS               |
+| -------- | ----- | ------------------------- | ----------------- |
+| Worker C | `w_c` | hourly, 1975 p/h (£19.75) | unregistered, 30% |
+
+`w_c` works 2026-12-14 to 2026-12-17 (480, 480, 450, 480 min, approved) and 2026-12-18 (`e_c_5`, rejected "not on site").
+
+|                                      | gross (p)                            | cis (p)                              | net (p) | test USDC at demo scale |
+| ------------------------------------ | ------------------------------------ | ------------------------------------ | ------- | ----------------------- |
+| w_a (20%)                            | 86900                                | 17380                                | 69520   | `"6.952000"`            |
+| w_b (0%)                             | 72000 (4 days)                       | 0                                    | 72000   | `"7.200000"`            |
+| w_c (30%)                            | 62212 (1890 × 1975 / 60 = 62212.5 ↓) | 18663 (62212 × 30 / 100 = 18663.6 ↓) | 43549   | `"4.354900"`            |
+| reserve (17380 + 18663)              |                                      |                                      | 36043   | `"3.604300"`            |
+| **total out of the employer wallet** |                                      |                                      |         | **`"22.111200"`**       |
+
+`sha256 = 0176dda354e7e4bf1bd25789827b3903505e3a0a8ea7dbf30c225d7a21411d80`. The canonical text and the checks are in `tests/alfrd/fixtures.ts` (`W51_CANONICAL`) and `tests/alfrd/cis30.test.ts`.
 
 ## 6. Environment (`.env.example`, names only)
 
@@ -400,3 +422,4 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 - v1.1 (2026-12-05): §8/§9 route errors, approved by Philbert: 409 `RUN_IN_PROGRESS` (preview, pay, approve or reject while the week's run is pending, unknown or partially_failed; body has `run`), 409 `NOT_PREVIEWED` (pay on a failed run; retry is preview then pay with the same references), 400 `BAD_REQUEST` and 404 `NOT_FOUND` on every route, `paid[]` in the `ALREADY_PAID` body, and the run is saved as `unknown` just before calling pay.
 - v1.3 (2026-12-05): §4 records the memo check: the hash is stored with the SDP transfer reference, not on chain. No shape or hash change.
 - v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. §7 also names the factory `createKitPay` and `fees: null`. The golden hash is unchanged.
+- v1.4 (2026-12-05): §5b adds a second scenario, week 2026-W51 with Worker C on 30% CIS (`unregistered`) beside Worker A on 20%; §1 names which `cis_status` gives which rate. 30 was already allowed in §1/§2 and handled by §3, so no shape, rounding or hash change; the §5 golden run is unchanged.
