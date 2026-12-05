@@ -438,6 +438,13 @@ dd {
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+.stage-ref {
+  overflow-wrap: anywhere;
+}
+.stages .actions {
+  display: grid;
+  gap: 0.4rem;
+}
 .stage-amount {
   font-size: 1.5rem;
   font-weight: 800;
