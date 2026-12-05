@@ -92,6 +92,20 @@ const ENTRY = {
   approved: ['Approved', 'done'],
   rejected: ['Rejected', 'failed'],
 };
+// v1.4 client stage invoices (CONTRACT §2 InvoiceStatus).
+const INVOICE = {
+  draft: ['Not sent yet', 'unknown'],
+  awaiting_payment: ['Waiting for the client', 'pending'],
+  paid: ['Paid ✓', 'done'],
+  canceled: ['Canceled', 'failed'],
+  expired: ['Link expired', 'failed'],
+  unknown: ["We don't know yet", 'unknown'],
+};
+// "12.50" or "12" → 1250 pence, string maths only (no floats near money). null if not a price.
+function penceFrom(text) {
+  const m = /^£?\s*(\d{1,6})(?:\.(\d{1,2}))?$/.exec(String(text).trim().replace(/,/g, ''));
+  return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null;
+}
 const badge = (map, value) => {
   const [label, tone] = map[value] ?? [value ? String(value) : 'Not known yet', 'unknown'];
   return el('span', { class: 'status', 'data-progress': tone }, label);
@@ -317,7 +331,11 @@ async function clockView() {
       submit.textContent = 'Submit hours';
     }
   });
-  worker.addEventListener('change', () => (saved.replaceChildren(), showWeek()));
+  const receipts = await receiptCard(workers, () => worker.value);
+  worker.addEventListener(
+    'change',
+    () => (saved.replaceChildren(), showWeek(), receipts.refresh()),
+  );
   date.addEventListener('change', showWeek);
   await showWeek();
   return el(
@@ -327,7 +345,134 @@ async function clockView() {
     form,
     saved,
     week,
+    receipts.node,
   );
+}
+
+// v1.4: a worker logs a receipt (materials, fuel) against a job. Once the manager approves it,
+// it is paid back in that week's pay run, on top of net pay and outside CIS.
+async function receiptCard(workers, workerId) {
+  // A server without the v1.4 routes must not break hour logging: show a note instead.
+  let jobs, sites;
+  try {
+    [jobs, sites] = await Promise.all([get('/jobs'), get('/sites')]);
+  } catch (e) {
+    return {
+      refresh: async () => {},
+      node: card(
+        el('h2', {}, 'Receipts'),
+        el(
+          'p',
+          { class: 'aside' },
+          'Receipts are not available on this server yet (' + e.message + ').',
+        ),
+      ),
+    };
+  }
+  const siteName = (id) => sites.find((s) => s.id === id)?.name ?? id;
+  const list = el('div');
+  const refresh = async () => {
+    const w = workers.find((x) => x.id === workerId());
+    const mine = (await get('/expenses')).filter((x) => x.worker_id === w.id);
+    list.replaceChildren(
+      mine.length
+        ? el(
+            'ul',
+            { class: 'rows' },
+            ...mine
+              .sort((a, b) => (a.date < b.date ? 1 : -1))
+              .map((x) =>
+                el(
+                  'li',
+                  { class: x.status === 'rejected' ? 'is-rejected' : '' },
+                  el('strong', {}, `${gbp(x.amount_pence)} · ${x.what}`),
+                  el('span', {}, `${dayName(x.date)} · ${weekNo(isoWeek(x.date))}`),
+                  badge(ENTRY, x.status),
+                  x.reject_reason ? el('small', {}, 'Reason: ' + x.reject_reason) : '',
+                ),
+              ),
+          )
+        : el('p', { class: 'aside' }, `No receipts from ${w.name} yet.`),
+    );
+  };
+  if (!jobs.length) {
+    return {
+      refresh: async () => {},
+      node: card(
+        el('h2', {}, 'Receipts'),
+        el(
+          'p',
+          { class: 'aside' },
+          'There are no jobs yet, so there is nothing to log a receipt against. Add a job on the ',
+          el('a', { href: href('#invoices') }, 'Invoices'),
+          ' tab first.',
+        ),
+      ),
+    };
+  }
+  const job = el(
+    'select',
+    { required: '' },
+    ...options(jobs.map((j) => [j.id, `${j.client} · ${siteName(j.site_id)}`])),
+  );
+  const date = el('input', { type: 'date', value: londonToday(), required: '' });
+  const amount = el('input', {
+    inputmode: 'decimal',
+    placeholder: 'e.g. 42.50',
+    autocomplete: 'off',
+    required: '',
+  });
+  const what = el('input', {
+    placeholder: 'e.g. Mortar mix, 10 bags',
+    autocomplete: 'off',
+    required: '',
+  });
+  const submit = el('button', { type: 'submit', class: 'primary' }, 'Submit receipt');
+  const form = el(
+    'form',
+    { class: 'card form-grid', novalidate: '' },
+    el('h2', {}, 'Log a receipt'),
+    el(
+      'p',
+      { class: 'aside' },
+      'Paid for materials or fuel yourself? Once approved, it is paid back with that week’s hours (you need approved hours that week). No CIS is taken off it.',
+    ),
+    field('Job', job),
+    field('Date', date),
+    field('Amount (£)', amount),
+    field('What for', what),
+    el('div', { class: 'actions' }, submit),
+    el('h2', {}, 'Your receipts'),
+    list,
+  );
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const pence = penceFrom(amount.value);
+    if (!pence) return say('error', 'Enter the amount in pounds, e.g. 42.50.');
+    if (!what.value.trim()) return say('error', 'Say what the receipt is for.');
+    busy(submit, 'Saving…');
+    say();
+    try {
+      const x = await post('/expenses', {
+        worker_id: workerId(),
+        job_id: job.value,
+        date: date.value,
+        amount_pence: pence,
+        what: what.value.trim(),
+      });
+      say('ok', `Receipt saved: ${gbp(x.amount_pence)}, ${x.what}. Waiting for approval.`);
+      amount.value = '';
+      what.value = '';
+      await refresh();
+    } catch (e) {
+      sayError(e);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = 'Submit receipt';
+    }
+  });
+  await refresh();
+  return { refresh, node: form };
 }
 
 // ---------- #manager: what needs my attention today ----------
@@ -419,6 +564,69 @@ async function managerView() {
         : el('p', { class: 'aside' }, 'All submitted hours are decided.'),
     ),
   );
+
+  // v1.4 receipts waiting for a decision. Same one-tap approve, or reject with a reason.
+  const receipts = (await get('/expenses?status=submitted').catch(() => [])).sort((a, b) =>
+    a.worker_id + a.date < b.worker_id + b.date ? -1 : 1,
+  );
+  const decideReceipt = async (x, action, body, buttons) => {
+    buttons.forEach((b) => (b.disabled = true));
+    try {
+      await post(`/expenses/${x.id}/${action}`, {
+        manager: manager.value.trim() || 'Site manager',
+        ...body,
+      });
+      say(
+        'ok',
+        `${name(x.worker_id)}'s receipt, ${gbp(x.amount_pence)}: ${action === 'approve' ? 'approved' : 'rejected'}.`,
+      );
+      view.replaceChildren(await managerView());
+    } catch (e) {
+      sayError(e);
+      buttons.forEach((b) => (b.disabled = false));
+    }
+  };
+  if (receipts.length)
+    root.append(
+      el(
+        'section',
+        { class: 'card' },
+        el('h2', {}, `Receipts to approve (${receipts.length})`),
+        el(
+          'ul',
+          { class: 'rows approvals' },
+          ...receipts.map((x) => {
+            const approve = el('button', { type: 'button', class: 'primary' }, 'Approve');
+            const reject = el('button', { type: 'button' }, 'Reject');
+            const reason = el('input', {
+              placeholder: 'Reason, e.g. no receipt photo',
+              autocomplete: 'off',
+            });
+            const confirm = el('button', { type: 'button', class: 'danger' }, 'Reject with reason');
+            const rejectBox = el('div', { class: 'reject-box', hidden: '' }, reason, confirm);
+            const all = [approve, reject, confirm];
+            approve.addEventListener('click', () => decideReceipt(x, 'approve', {}, all));
+            reject.addEventListener('click', () => {
+              rejectBox.hidden = false;
+              reason.focus();
+            });
+            confirm.addEventListener('click', () => {
+              if (!reason.value.trim()) return say('error', 'Give the worker a reason.');
+              decideReceipt(x, 'reject', { reason: reason.value.trim() }, all);
+            });
+            return el(
+              'li',
+              {},
+              el('strong', {}, `${name(x.worker_id)} · receipt ${gbp(x.amount_pence)}`),
+              el('span', {}, x.what),
+              el('small', {}, `${dayName(x.date)} · paid back in ${weekNo(isoWeek(x.date))}`),
+              el('div', { class: 'actions' }, approve, reject),
+              rejectBox,
+            );
+          }),
+        ),
+      ),
+    );
 
   const runs = [
     ...attention.unknown.map((r) => [r, 'Check whether it went through. Do not pay again.']),
@@ -548,7 +756,10 @@ function renderRun(run, workers) {
   const name = (id) => workers.find((w) => w.id === id)?.name ?? id;
   const worker = (id) => workers.find((w) => w.id === id);
   const sent = run.status !== 'draft';
-  const total = run.totals.net_pence + run.totals.cis_pence;
+  // v1.4: approved receipts ride in the worker leg, outside CIS. Show the column only when used,
+  // so a week without receipts (the golden W49) looks exactly as before.
+  const expenses = run.totals.expenses_pence ?? 0;
+  const total = run.totals.net_pence + run.totals.cis_pence + expenses;
   const totalUsdc = sumUsdc([...run.lines.map((l) => l.usdc), run.reserve.usdc]);
 
   const rows = run.lines.map((l) => {
@@ -568,6 +779,9 @@ function renderRun(run, workers) {
       el('td', { 'data-label': 'Gross' }, gbp(l.gross_pence)),
       el('td', { 'data-label': 'CIS' }, `${l.cis_pct}% · ${gbp(l.cis_pence)}`),
       el('td', { 'data-label': 'Net' }, el('strong', {}, gbp(l.net_pence))),
+      ...(expenses
+        ? [el('td', { 'data-label': 'Receipts' }, l.expenses_pence ? gbp(l.expenses_pence) : '—')]
+        : []),
       el('td', { 'data-label': 'Sends' }, usdc(l.usdc)),
       ...(sent
         ? [
@@ -601,6 +815,7 @@ function renderRun(run, workers) {
         el('small', { class: 'mono wrap' }, run.reserve.reference),
       ),
       el('td', { 'data-label': 'Net' }, el('strong', {}, gbp(run.totals.cis_pence))),
+      ...(expenses ? [el('td', { 'data-label': 'Receipts' }, '—')] : []),
       el('td', { 'data-label': 'Sends' }, usdc(run.reserve.usdc)),
       ...(sent
         ? [
@@ -635,6 +850,7 @@ function renderRun(run, workers) {
             'Gross',
             'CIS',
             'Net',
+            ...(expenses ? ['Receipts'] : []),
             'Sends',
             ...(sent ? ['Status'] : []),
           ].map((h) => el('th', { scope: 'col' }, h)),
@@ -652,6 +868,7 @@ function renderRun(run, workers) {
           el('td', { 'data-label': 'Gross' }, gbp(run.totals.gross_pence)),
           el('td', { 'data-label': 'CIS' }, gbp(run.totals.cis_pence)),
           el('td', { 'data-label': 'Out' }, el('strong', {}, gbp(total))),
+          ...(expenses ? [el('td', { 'data-label': 'Receipts' }, gbp(expenses))] : []),
           el('td', { 'data-label': 'Sends' }, el('strong', {}, usdc(totalUsdc))),
           ...(sent ? [el('td')] : []),
         ),
@@ -902,6 +1119,9 @@ async function payslipView([workerId, period]) {
       ['Gross', gbp(slip.gross_pence)],
       [`CIS deduction (${slip.cis_pct}%)`, '−' + gbp(slip.cis_pence)],
       ['Net pay', gbp(slip.net_pence)],
+      ...(slip.expenses_pence
+        ? [['Receipts paid back (no CIS)', '+' + gbp(slip.expenses_pence)]]
+        : []),
       ['Sent to your wallet', usdc(slip.usdc)],
     ].map(([t, d]) => el('div', {}, el('dt', {}, t), el('dd', {}, d))),
   );
@@ -961,6 +1181,24 @@ async function payslipView([workerId, period]) {
     heading(`${w.name}: ${weekNo(period)} payslip`, ''),
     el('p', {}, badge(LEG, slip.status), ' ', scaleLabel()),
     card(el('h2', {}, 'Days'), days),
+    slip.expenses?.length
+      ? card(
+          el('h2', {}, 'Receipts paid back'),
+          el(
+            'ul',
+            { class: 'rows days' },
+            ...slip.expenses.map((x) =>
+              el(
+                'li',
+                {},
+                el('strong', {}, gbp(x.amount_pence)),
+                el('span', {}, x.what),
+                el('small', {}, dayName(x.date)),
+              ),
+            ),
+          ),
+        )
+      : '',
     card(
       el('h2', {}, 'Pay'),
       sums,
@@ -1010,5 +1248,256 @@ async function payslipView([workerId, period]) {
   );
 }
 
-const VIEWS = { clock: clockView, manager: managerView, payrun: payrunView, payslip: payslipView };
+// ---------- #invoices[/<job_id>]: bill the client in three stages (CONTRACT v1.4) ----------
+
+async function invoicesView([jobId]) {
+  const [jobs, sites] = await Promise.all([get('/jobs'), get('/sites')]);
+  const siteName = (id) => sites.find((s) => s.id === id)?.name ?? id;
+  const root = el(
+    'div',
+    {},
+    heading(
+      'Client invoices',
+      'Each job is billed in three stages: deposit, middle and final. The final adds every approved receipt on the job.',
+    ),
+  );
+  const job = jobs.find((j) => j.id === jobId) ?? (jobId ? null : jobs[0]);
+  if (jobId && !job) say('error', `No job ${jobId}.`);
+
+  if (jobs.length > 1 || (jobs.length && !job))
+    root.append(
+      card(
+        el('h2', {}, 'Jobs'),
+        el(
+          'ul',
+          { class: 'rows' },
+          ...jobs.map((j) =>
+            el(
+              'li',
+              { class: j.id === job?.id ? 'is-current' : '' },
+              el('strong', {}, j.client),
+              el('span', {}, `${siteName(j.site_id)} · contract ${gbp(j.contract_pence)}`),
+              el('a', { href: href('#invoices/' + j.id) }, 'Open →'),
+            ),
+          ),
+        ),
+      ),
+    );
+  if (job) root.append(await jobStages(job, siteName));
+  root.append(newJobForm(sites));
+  return root;
+}
+
+async function jobStages(job, siteName) {
+  const stages = await get(`/jobs/${encodeURIComponent(job.id)}/invoices`);
+  const box = el('div');
+  const reload = async () => {
+    const fresh = await jobStages(job, siteName);
+    box.replaceWith(fresh);
+  };
+
+  const issue = async (inv, button) => {
+    busy(button, 'Creating the invoice…');
+    say();
+    try {
+      const out = await post(
+        `/jobs/${encodeURIComponent(job.id)}/invoices/${encodeURIComponent(inv.label)}`,
+        {},
+      );
+      await reload();
+      showLink(out);
+    } catch (e) {
+      sayError(e);
+      button.disabled = false;
+      button.textContent = 'Try again';
+    }
+  };
+  // The payer link comes back once, in the issue response, and is never stored (kit rule).
+  function showLink(out) {
+    const notice = $('notice');
+    if (!out.payment_url) {
+      say(
+        'error',
+        `The ${out.label} invoice exists, but its payment link was already shown once and is not kept. If it was lost, wait for it to expire and send it again.`,
+      );
+      return;
+    }
+    const mockLink = MOCK || mockPay || !/^https:\/\//.test(out.payment_url);
+    say(
+      'ok',
+      `${out.label[0].toUpperCase() + out.label.slice(1)} invoice created. Send this link to ${job.client} now: it is shown only once.`,
+      el(
+        'div',
+        { class: 'pay-link' },
+        mockLink
+          ? el('code', { class: 'wrap mock-sig' }, out.payment_url + ' (MOCK, not a real link)')
+          : el(
+              'a',
+              { href: out.payment_url, target: '_blank', rel: 'noopener noreferrer' },
+              'Open the payment page ↗',
+            ),
+        copyButton(() => out.payment_url, 'Copy link'),
+      ),
+    );
+    notice.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  const check = async (inv, button) => {
+    busy(button, 'Checking…');
+    try {
+      const fresh = await get('/invoices/' + encodeURIComponent(inv.id));
+      say('ok', `${inv.label}: ${(INVOICE[fresh.status] ?? [fresh.status])[0]}.`);
+      await reload();
+    } catch (e) {
+      sayError(e);
+      button.disabled = false;
+      button.textContent = 'Check status';
+    }
+  };
+
+  const total = stages.reduce((t, i) => t + i.amount_pence, 0);
+  const cards = stages.map((inv, n) => {
+    const prevPaid = n === 0 || stages[n - 1].status === 'paid';
+    const actions = el('div', { class: 'actions' });
+    if (['draft', 'expired', 'canceled'].includes(inv.status)) {
+      const b = el(
+        'button',
+        { type: 'button', class: 'primary' },
+        inv.status === 'draft' ? `Send ${inv.label} invoice` : `Send ${inv.label} again`,
+      );
+      if (!prevPaid) {
+        b.disabled = true;
+        actions.append(
+          b,
+          el('small', { class: 'aside' }, `After the ${stages[n - 1].label} is paid`),
+        );
+      } else {
+        b.addEventListener('click', () => issue(inv, b));
+        actions.append(b);
+      }
+    }
+    if (inv.status === 'awaiting_payment' || inv.status === 'unknown') {
+      const b = el('button', { type: 'button' }, 'Check status');
+      b.addEventListener('click', () => check(inv, b));
+      actions.append(b);
+    }
+    return el(
+      'li',
+      { class: 'stage', 'data-status': inv.status },
+      el('span', { class: 'stage-no' }, `Stage ${inv.stage} of 3`),
+      el('strong', {}, `${inv.label[0].toUpperCase() + inv.label.slice(1)} · ${inv.pct}%`),
+      el('span', { class: 'stage-amount' }, gbp(inv.amount_pence)),
+      inv.expense_ids.length
+        ? el(
+            'small',
+            {},
+            `Includes ${inv.expense_ids.length} approved receipt${inv.expense_ids.length > 1 ? 's' : ''}`,
+          )
+        : '',
+      el('small', { class: 'mono' }, usdc(inv.usdc)),
+      badge(INVOICE, inv.status),
+      inv.expires_at && inv.status === 'awaiting_payment'
+        ? el('small', {}, 'Link expires ' + new Date(inv.expires_at).toLocaleString('en-GB'))
+        : '',
+      inv.signature ? el('div', {}, 'Client paid: ', sigLink(inv.signature)) : '',
+      el('small', { class: 'mono wrap aside' }, 'Reference ' + inv.reference),
+      actions,
+    );
+  });
+
+  box.append(
+    card(
+      el('h2', {}, `${job.client}`),
+      el(
+        'p',
+        { class: 'aside' },
+        `${siteName(job.site_id)} · contract ${gbp(job.contract_pence)} · split ${job.stages_pct.join(' / ')}%`,
+      ),
+      el('p', {}, scaleLabel()),
+      el('ol', { class: 'rows stages' }, ...cards),
+      el(
+        'dl',
+        { class: 'sums' },
+        el('div', {}, el('dt', {}, 'Contract'), el('dd', {}, gbp(job.contract_pence))),
+        el(
+          'div',
+          {},
+          el('dt', {}, 'Receipts on the final'),
+          el('dd', {}, '+' + gbp(total - job.contract_pence)),
+        ),
+        el('div', {}, el('dt', {}, 'Billed in total'), el('dd', {}, el('strong', {}, gbp(total)))),
+      ),
+    ),
+  );
+  return box;
+}
+
+function newJobForm(sites) {
+  const site = el('select', { required: '' }, ...options(sites.map((s) => [s.id, s.name])));
+  const client = el('input', { placeholder: 'e.g. Kirkstall Homes Ltd', autocomplete: 'off' });
+  const price = el('input', {
+    inputmode: 'decimal',
+    placeholder: 'e.g. 4800',
+    autocomplete: 'off',
+  });
+  const pct = ['30', '40', '30'].map((v) =>
+    el('input', {
+      type: 'number',
+      value: v,
+      min: '0',
+      max: '100',
+      step: '1',
+      inputmode: 'numeric',
+    }),
+  );
+  const submit = el('button', { type: 'submit', class: 'primary' }, 'Add job');
+  const form = el(
+    'form',
+    { class: 'card form-grid', novalidate: '' },
+    el('h2', {}, 'Add a job'),
+    field('Client', client),
+    field('Site', site),
+    field('Contract price (£)', price),
+    el(
+      'div',
+      { class: 'row-3' },
+      field('Deposit %', pct[0]),
+      field('Middle %', pct[1]),
+      field('Final %', pct[2]),
+    ),
+    el('div', { class: 'actions' }, submit),
+  );
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const pence = penceFrom(price.value);
+    const split = pct.map((i) => Number(i.value));
+    if (!client.value.trim()) return say('error', 'Who is the client?');
+    if (!pence) return say('error', 'Enter the contract price in pounds, e.g. 4800.');
+    if (split.some((n) => !Number.isInteger(n) || n < 0) || split.reduce((a, b) => a + b) !== 100)
+      return say('error', 'The three stages must be whole percentages that add up to 100.');
+    busy(submit, 'Saving…');
+    try {
+      const job = await post('/jobs', {
+        site_id: site.value,
+        client: client.value.trim(),
+        contract_pence: pence,
+        stages_pct: split,
+      });
+      location.hash = '#invoices/' + job.id;
+    } catch (e) {
+      sayError(e);
+      submit.disabled = false;
+      submit.textContent = 'Add job';
+    }
+  });
+  return form;
+}
+
+const VIEWS = {
+  clock: clockView,
+  manager: managerView,
+  payrun: payrunView,
+  payslip: payslipView,
+  invoices: invoicesView,
+};
 route();

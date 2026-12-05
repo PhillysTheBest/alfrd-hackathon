@@ -11,6 +11,9 @@
 //   unknown       first pay → unknown; Check status then finds it accepted
 //   partial       w_b's leg fails → partially_failed
 //   reserve       the CIS reserve leg fails once → partially_failed; Retry CIS reserve (v1.2 §8 0r) succeeds
+//
+// v1.4: receipts (expenses), jobs and client stage invoices. A mock invoice is "paid" by the client
+// the second time its status is checked, so the deposit → middle → final flow can be clicked through.
 
 const KEY = 'alfrd-mock-state-v1';
 const CIS_PCT = { gross: 0, registered: 20, unregistered: 30 };
@@ -25,8 +28,11 @@ class ApiError extends Error {
 }
 
 async function seed() {
-  const { workers, sites, entries } = await import('./mock-data.js');
+  const { workers, sites, entries, jobs } = await import('./mock-data.js');
   return {
+    jobs: structuredClone(jobs),
+    expenses: [],
+    invoices: [],
     workers: structuredClone(workers),
     sites: structuredClone(sites),
     entries: structuredClone(entries),
@@ -42,6 +48,9 @@ async function db() {
   if (!state) {
     const saved = sessionStorage.getItem(KEY);
     state = saved ? JSON.parse(saved) : await seed();
+    state.jobs ??= (await import('./mock-data.js')).jobs; // a tab opened before v1.4
+    state.expenses ??= [];
+    state.invoices ??= [];
   }
   return state;
 }
@@ -92,6 +101,11 @@ async function calc(s, period) {
         : mine.length * w.rate_pence;
     const cis = Math.floor((gross * pct) / 100);
     const net = gross - cis;
+    // v1.4: approved receipts ride in this leg, after CIS and outside the hash (CONTRACT §3).
+    const exps = s.expenses
+      .filter((x) => x.worker_id === w.id && x.status === 'approved' && isoWeek(x.date) === period)
+      .sort((a, b) => byId(a.date, b.date) || byId(a.id, b.id));
+    const expPence = exps.reduce((t, x) => t + x.amount_pence, 0);
     for (const e of mine)
       canon.push(
         `entry|${e.id}|${w.id}|${e.date}|${e.site_id}|${w.rate_type === 'hourly' ? e.minutes : 0}|${w.rate_type}|${w.rate_pence}|${pct}`,
@@ -107,7 +121,8 @@ async function calc(s, period) {
       cis_pct: pct,
       cis_pence: cis,
       net_pence: net,
-      usdc: usdcOf(net),
+      ...(exps.length ? { expense_ids: exps.map((x) => x.id), expenses_pence: expPence } : {}),
+      usdc: usdcOf(net + expPence),
       reference: `${w.id}-${period}`,
     });
   }
@@ -116,6 +131,8 @@ async function calc(s, period) {
     cis_pence: lines.reduce((t, l) => t + l.cis_pence, 0),
     net_pence: lines.reduce((t, l) => t + l.net_pence, 0),
   };
+  const expTotal = lines.reduce((t, l) => t + (l.expenses_pence ?? 0), 0);
+  if (expTotal) totals.expenses_pence = expTotal;
   const canonical = [...canon, ...pays, `reserve|${totals.cis_pence}`].join('\n') + '\n';
   const hash = await sha256(canonical);
   return {
@@ -139,7 +156,8 @@ const fakeSig = (ref) => {
   return 'MOCK' + 'x'.repeat(84 - tail.length) + tail;
 };
 const explorer = (sig) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
-const runTotalPence = (run) => run.totals.net_pence + run.totals.cis_pence;
+const runTotalPence = (run) =>
+  run.totals.net_pence + run.totals.cis_pence + (run.totals.expenses_pence ?? 0);
 const allPaid = (s, period, workerIds) =>
   workerIds.length > 0 && workerIds.every((id) => s.paid_keys[`${id}:${period}`]);
 
@@ -428,6 +446,20 @@ export async function mockApi(method, path, body) {
       cis_pct: line.cis_pct,
       cis_pence: line.cis_pence,
       net_pence: line.net_pence,
+      ...(line.expense_ids
+        ? {
+            expenses: s.expenses
+              .filter((x) => line.expense_ids.includes(x.id))
+              .map(({ id, date, job_id, what, amount_pence }) => ({
+                id,
+                date,
+                job_id,
+                what,
+                amount_pence,
+              })),
+            expenses_pence: line.expenses_pence,
+          }
+        : {}),
       usdc: line.usdc,
       status: line.status,
       signature: line.signature,
@@ -439,7 +471,154 @@ export async function mockApi(method, path, body) {
     };
   }
 
+  const v14 = mockExtras(s, method, p, url, body);
+  if (v14 !== undefined) {
+    save();
+    return v14;
+  }
   throw new ApiError(404, 'NOT_FOUND', `Mock has no route for ${method} ${p}.`);
+}
+
+// ---- v1.4: receipts, jobs, client stage invoices (CONTRACT §2, §9) ----
+
+const LABELS = ['deposit', 'middle', 'final'];
+function stageDrafts(s, job) {
+  const [a, b] = job.stages_pct.map((pct) => Math.floor((job.contract_pence * pct) / 100));
+  const approved = s.expenses.filter((x) => x.job_id === job.id && x.status === 'approved');
+  const amounts = [a, b, job.contract_pence - a - b];
+  return LABELS.map((label, i) => {
+    const id = `inv-${job.id}-${label}`;
+    const stored = s.invoices.find((x) => x.id === id);
+    if (stored && stored.status !== 'draft') return stored;
+    const extra = label === 'final' ? approved : [];
+    const amount = amounts[i] + extra.reduce((t, x) => t + x.amount_pence, 0);
+    return {
+      id,
+      job_id: job.id,
+      stage: i + 1,
+      label,
+      pct: job.stages_pct[i],
+      amount_pence: amount,
+      expense_ids: extra.map((x) => x.id),
+      usdc: usdcOf(amount),
+      reference: stored?.reference ?? id,
+      status: 'draft',
+    };
+  });
+}
+const weekBusy = (s, workerId, date) => {
+  const period = isoWeek(date);
+  if (s.paid_keys[`${workerId}:${period}`])
+    throw new ApiError(409, 'ALREADY_PAID', 'That week is already paid and closed.');
+  const run = latestRuns(s).find((r) => r.period === period);
+  if (run && ['pending', 'unknown', 'partially_failed'].includes(run.status))
+    throw new ApiError(409, 'RUN_IN_PROGRESS', 'That week’s pay run is in progress.', { run });
+};
+
+function mockExtras(s, method, p, url, body) {
+  let m;
+  if (method === 'GET' && p === '/expenses') {
+    const period = url.searchParams.get('period');
+    const status = url.searchParams.get('status');
+    const job = url.searchParams.get('job_id');
+    return s.expenses.filter(
+      (x) =>
+        (!period || isoWeek(x.date) === period) &&
+        (!status || x.status === status) &&
+        (!job || x.job_id === job),
+    );
+  }
+  if (method === 'POST' && p === '/expenses') {
+    const { worker_id, job_id, date, amount_pence, what } = body;
+    if (!Number.isInteger(amount_pence) || amount_pence <= 0)
+      throw new ApiError(400, 'BAD_AMOUNT', 'The amount must be whole pence above zero.');
+    if (!s.jobs.some((j) => j.id === job_id)) throw new ApiError(404, 'NOT_FOUND', 'No such job.');
+    const n = s.expenses.filter((x) => x.worker_id === worker_id).length + 1;
+    const x = {
+      id: `x_${worker_id.slice(2)}_${n}`,
+      worker_id,
+      job_id,
+      date,
+      amount_pence,
+      what,
+      status: 'submitted',
+    };
+    s.expenses.push(x);
+    return x;
+  }
+  if (method === 'POST' && (m = /^\/expenses\/([^/]+)\/(approve|reject)$/.exec(p))) {
+    const x = s.expenses.find((e) => e.id === m[1]);
+    if (!x) throw new ApiError(404, 'NOT_FOUND', 'No such receipt.');
+    if (x.status !== 'submitted')
+      throw new ApiError(409, 'NOT_SUBMITTED', `This receipt is already ${x.status}.`);
+    const final = s.invoices.find((i) => i.id === `inv-${x.job_id}-final`);
+    if (final && final.status !== 'draft')
+      throw new ApiError(409, 'ALREADY_INVOICED', 'The final invoice for this job is already out.');
+    weekBusy(s, x.worker_id, x.date);
+    x.status = m[2] === 'approve' ? 'approved' : 'rejected';
+    x.decided_by = body.manager;
+    x.decided_at = new Date().toISOString();
+    if (m[2] === 'reject') x.reject_reason = body.reason;
+    return x;
+  }
+  if (method === 'GET' && p === '/jobs') return s.jobs;
+  if (method === 'POST' && p === '/jobs') {
+    const { site_id, client, contract_pence, stages_pct = [30, 40, 30] } = body;
+    if (!Number.isInteger(contract_pence) || contract_pence < 1 || contract_pence > 10_000_000)
+      throw new ApiError(400, 'BAD_AMOUNT', 'The contract price must be £0.01 to £100,000.');
+    if (
+      stages_pct.length !== 3 ||
+      stages_pct.some((n) => !Number.isInteger(n) || n < 0) ||
+      stages_pct.reduce((a, b) => a + b) !== 100
+    )
+      throw new ApiError(400, 'BAD_STAGES', 'Three whole percentages that add up to 100.');
+    const base = site_id.replace(/^site_/, '');
+    const n = s.jobs.filter((j) => j.site_id === site_id).length + 1;
+    const job = { id: `job_${base}_${n}`, site_id, client, contract_pence, stages_pct };
+    s.jobs.push(job);
+    return job;
+  }
+  if (method === 'GET' && (m = /^\/jobs\/([^/]+)\/invoices$/.exec(p))) {
+    const job = s.jobs.find((j) => j.id === decodeURIComponent(m[1]));
+    if (!job) throw new ApiError(404, 'NOT_FOUND', 'No such job.');
+    return stageDrafts(s, job).map(({ checks, ...shown }) => shown);
+  }
+  if (method === 'POST' && (m = /^\/jobs\/([^/]+)\/invoices\/(deposit|middle|final)$/.exec(p))) {
+    const job = s.jobs.find((j) => j.id === decodeURIComponent(m[1]));
+    if (!job) throw new ApiError(404, 'NOT_FOUND', 'No such job.');
+    const stages = stageDrafts(s, job);
+    const i = LABELS.indexOf(m[2]);
+    const inv = stages[i];
+    if (i > 0 && stages[i - 1].status !== 'paid')
+      throw new ApiError(409, 'STAGE_ORDER', `The ${LABELS[i - 1]} invoice must be paid first.`);
+    if (inv.status === 'awaiting_payment' || inv.status === 'paid')
+      throw new ApiError(409, 'ALREADY_INVOICED', `The ${inv.label} invoice is already out.`);
+    const reissue = inv.status === 'expired' || inv.status === 'canceled';
+    const out = {
+      ...inv,
+      reference: reissue ? `${inv.id}-${Number(inv.reference.split('-').pop()) + 1 || 2}` : inv.id,
+      status: 'awaiting_payment',
+      invoice_id: 'MOCKreq_' + inv.id,
+      expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      created_at: new Date().toISOString(),
+      checks: 0,
+    };
+    s.invoices = s.invoices.filter((x) => x.id !== inv.id);
+    s.invoices.push(out);
+    const { checks, ...shown } = out;
+    return { ...shown, payment_url: `MOCK-pay-link/${out.reference}` };
+  }
+  if (method === 'GET' && (m = /^\/invoices\/([^/]+)$/.exec(p))) {
+    const inv = s.invoices.find((x) => x.id === decodeURIComponent(m[1]));
+    if (!inv) throw new ApiError(404, 'NOT_FOUND', 'No such invoice.');
+    if (inv.status === 'awaiting_payment' && ++inv.checks >= 2) {
+      inv.status = 'paid';
+      inv.signature = fakeSig(inv.reference);
+    }
+    const { checks, ...shown } = inv;
+    return shown;
+  }
+  return undefined;
 }
 
 function reserveOnly(run) {
