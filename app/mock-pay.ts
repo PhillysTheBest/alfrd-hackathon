@@ -4,7 +4,7 @@
 // it touches with `X-Alfrd-Mock: pay` so the UI can label it MOCK.
 import { explorer } from '../src/solana/transactions.ts';
 import { formatUnits, units } from '../src/payments/values.ts';
-import type { LegStatus, PayErrorCode, PayRun } from './contract-types.ts';
+import type { LegStatus, PayErrorCode, PayRun } from './core/types.ts';
 import type { Pay, Tokens } from './routes.ts';
 
 export class MockPayError extends Error {

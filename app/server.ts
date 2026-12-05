@@ -11,10 +11,6 @@ import { createHandler, type WebDeps } from '../examples/alfrd-kit/handler.ts';
 import { createEvidenceStore } from '../examples/alfrd-kit/evidence.ts';
 import { createIntentStore } from '../examples/alfrd-kit/intents.ts';
 import { openBrowser } from '../examples/alfrd-kit/launch.ts';
-import { calcPayRun } from './core/calc.ts';
-import { payslipFor } from './core/payslip.ts';
-import { decideEntry, load, paidKey, save } from './core/store.ts';
-import { isoWeek, minutesWorked } from './core/time.ts';
 import { createMockPay, MockPayError } from './mock-pay.ts';
 import { ALFRD_PREFIX, createAlfrdRoutes, type Pay } from './routes.ts';
 
@@ -101,7 +97,6 @@ await run(async () => {
 
   const mockPay = process.env.ALFRD_PAY === 'mock';
   const alfrd = createAlfrdRoutes({
-    core: { load, save, minutesWorked, isoWeek, calcPayRun, decideEntry, payslipFor, paidKey },
     pay: mockPay ? createMockPay() : unconfiguredPay,
     reserveWallet: (process.env.ALFRD_TAX_RESERVE_ADDRESS ?? '').trim(),
     mockPay,

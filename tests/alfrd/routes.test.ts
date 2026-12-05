@@ -1,137 +1,26 @@
-// Route tests with a fake app/core and the MOCK app/pay. Nothing here calls SDP or Solana.
-import { createHash } from 'node:crypto';
+// Route tests with the real app/core, an in-memory store and the MOCK app/pay. Nothing here
+// touches data/, SDP or Solana.
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatUnits } from '../../src/payments/values.ts';
-import type { PayRun, Payslip, Store, TimeEntry } from '../../app/contract-types.ts';
+import type { PayRun, Store, TimeEntry } from '../../app/core/types.ts';
 import { createMockPay, type MockPay, type MockPayOptions } from '../../app/mock-pay.ts';
-import { createAlfrdRoutes, type Core } from '../../app/routes.ts';
+import { createAlfrdRoutes, type StoreIO } from '../../app/routes.ts';
 
 const W49 = '2026-W49';
+const GOLDEN_HASH = '1ae16ddf8df1d02a54d948544711b894c5fc3866deb4b8046582e56f35ace543';
 const RESERVE = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
 
-function codeError(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
-
-function isoWeek(date: string): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  const day = (d.getUTCDay() + 6) % 7;
-  d.setUTCDate(d.getUTCDate() - day + 3);
-  const year = d.getUTCFullYear();
-  const week = 1 + Math.round((d.getTime() - Date.UTC(year, 0, 4)) / 604_800_000);
-  return `${year}-W${String(week).padStart(2, '0')}`;
-}
-
-// A small stand-in for app/core: §3 amounts, and a hash that changes when the paid hours do.
-function fakeCore(initial: Store): Core & { store(): Store } {
+function memoryStore(initial: Store): StoreIO & { saved(): Store } {
   let saved = structuredClone(initial);
-  const core: Core & { store(): Store } = {
-    store: () => saved,
+  return {
+    saved: () => saved,
     load: () => structuredClone(saved),
     save: (s) => {
       saved = structuredClone(s);
     },
-    minutesWorked(timeIn, timeOut, breakMinutes) {
-      const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-      const worked = mins(timeOut) - mins(timeIn) - breakMinutes;
-      if (worked <= 0) throw codeError('BAD_TIME', 'time_out must be after time_in plus the break');
-      return worked;
-    },
-    isoWeek,
-    paidKey: (workerId, period) => `${workerId}:${period}`,
-    decideEntry(store, id, decision, manager, now) {
-      const e = store.entries.find((x) => x.id === id);
-      if (!e) throw codeError('NOT_FOUND', `No entry ${id}`);
-      if (Object.keys(store.paid_keys).some((k) => k.endsWith(`:${isoWeek(e.date)}`)))
-        throw codeError('ALREADY_PAID', `Week ${isoWeek(e.date)} is already paid`);
-      if (e.status !== 'submitted') throw codeError('NOT_SUBMITTED', `Entry ${id} is ${e.status}`);
-      e.status = decision.status;
-      e.decided_by = manager;
-      e.decided_at = now.toISOString();
-      if (decision.status === 'rejected') e.reject_reason = decision.reason;
-      return e;
-    },
-    calcPayRun(store, period, reserveWallet) {
-      const lines = store.workers.flatMap((w) => {
-        const entries = store.entries.filter(
-          (e) => e.worker_id === w.id && e.status === 'approved' && isoWeek(e.date) === period,
-        );
-        if (entries.length === 0) return [];
-        const minutes = entries.reduce((sum, e) => sum + e.minutes, 0);
-        const gross =
-          w.rate_type === 'hourly'
-            ? Math.floor((minutes * w.rate_pence) / 60)
-            : entries.length * w.rate_pence;
-        const pct = ({ gross: 0, registered: 20, unregistered: 30 } as const)[w.cis_status];
-        const cis = Math.floor((gross * pct) / 100);
-        return [
-          {
-            worker_id: w.id,
-            wallet: w.wallet,
-            entry_ids: entries.map((e) => e.id),
-            minutes: w.rate_type === 'hourly' ? minutes : 0,
-            days: entries.length,
-            gross_pence: gross,
-            cis_pct: pct,
-            cis_pence: cis,
-            net_pence: gross - cis,
-            usdc: formatUnits(BigInt(gross - cis) * 100n),
-            reference: `${w.id}-${period}`,
-          },
-        ];
-      });
-      if (lines.length === 0) throw codeError('NOTHING_APPROVED', `No approved hours in ${period}`);
-      const sum = (k: 'gross_pence' | 'cis_pence' | 'net_pence') =>
-        lines.reduce((s, l) => s + l[k], 0);
-      const hash = createHash('sha256').update(JSON.stringify(lines)).digest('hex');
-      return {
-        period,
-        lines,
-        totals: {
-          gross_pence: sum('gross_pence'),
-          cis_pence: sum('cis_pence'),
-          net_pence: sum('net_pence'),
-        },
-        reserve: {
-          wallet: reserveWallet,
-          usdc: formatUnits(BigInt(sum('cis_pence')) * 100n),
-          reference: `cis-${period}-${hash}`,
-        },
-        hash,
-        payout_reference: `payrun-${period}`,
-      };
-    },
-    payslipFor(store, workerId, period) {
-      const paid = store.paid_keys[`${workerId}:${period}`];
-      const run = store.payruns.find((r) => r.id === paid?.run_id);
-      const line = run?.lines.find((l) => l.worker_id === workerId);
-      const worker = store.workers.find((w) => w.id === workerId);
-      if (!paid || !run || !line || !worker || !line.status)
-        throw codeError('NOT_PAID', `${workerId} has no confirmed payment for ${period}`);
-      const slip: Payslip = {
-        worker,
-        period,
-        days: [],
-        gross_pence: line.gross_pence,
-        cis_pct: line.cis_pct,
-        cis_pence: line.cis_pence,
-        net_pence: line.net_pence,
-        usdc: line.usdc,
-        status: line.status,
-        signature: paid.signature,
-        explorer: '',
-        hash: run.hash,
-        canonical: '',
-        reserve_signature: run.reserve.signature ?? '',
-        reserve_explorer: '',
-      };
-      return slip;
-    },
   };
-  return core;
 }
 
 function entry(id: string, worker: string, date: string, timeIn: string, timeOut: string) {
@@ -191,15 +80,15 @@ function goldenStore(): Store {
 
 let server: Server;
 let base = '';
-let core: ReturnType<typeof fakeCore>;
+let mem: ReturnType<typeof memoryStore>;
 let pay: MockPay;
 let handler: ReturnType<typeof createAlfrdRoutes>;
 
 function setup(options: MockPayOptions = {}, reserveWallet = RESERVE): void {
-  core = fakeCore(goldenStore());
+  mem = memoryStore(goldenStore());
   pay = createMockPay(options);
   handler = createAlfrdRoutes({
-    core,
+    store: mem,
     pay,
     reserveWallet,
     now: () => Date.parse('2026-12-05T12:00:00Z'),
@@ -269,7 +158,7 @@ describe('workers, sites and entries', () => {
     assert.equal(res.body.status, 'submitted');
     assert.equal(res.body.minutes, 480);
     assert.equal(res.body.id, 'e_a_6');
-    assert.ok(core.store().entries.some((e) => e.id === 'e_a_6'));
+    assert.ok(mem.saved().entries.some((e) => e.id === 'e_a_6'));
   });
 
   test('bad times, duplicate days and bad bodies are refused', async () => {
@@ -302,7 +191,7 @@ describe('workers, sites and entries', () => {
       time_in: '07:00',
       time_out: '15:00',
     });
-    assert.equal(unknown.body.error.code, 'BAD_REQUEST');
+    assert.equal(unknown.body.error.code, 'NOT_FOUND');
   });
 
   test('a POST from another origin is refused', async () => {
@@ -312,7 +201,7 @@ describe('workers, sites and entries', () => {
       body: JSON.stringify({ manager: 'x' }),
     });
     assert.equal(res.status, 403);
-    assert.equal(core.store().entries[0]!.status, 'submitted');
+    assert.equal(mem.saved().entries[0]!.status, 'submitted');
   });
 
   test('approve and reject record who decided, once', async () => {
@@ -352,6 +241,7 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(res.status, 200);
     const run = res.body.run as PayRun;
     assert.equal(run.status, 'draft');
+    assert.equal(run.hash, GOLDEN_HASH);
     assert.equal(run.id, 'run_2026-W49_1');
     assert.deepEqual(
       run.lines.map((l) => [l.worker_id, l.net_pence, l.usdc, l.reference]),
@@ -366,18 +256,18 @@ describe('pay runs (CONTRACT §8)', () => {
       reserveToken: 'MOCK-reserve-1',
     });
     assert.equal(pay.calls.execute.length, 0);
-    assert.equal(core.store().payruns[0]!.status, 'draft');
+    assert.equal(mem.saved().payruns[0]!.status, 'draft');
   });
 
   test('preview then pay then confirm, and a repeat is refused with the original links', async () => {
     await decideGolden();
     const sent = await previewAndPay();
     assert.equal(sent.status, 'pending');
-    assert.equal(core.store().payruns[0]!.status, 'pending');
+    assert.equal(mem.saved().payruns[0]!.status, 'pending');
 
     const done = await api('GET', `payruns/${sent.id}`);
     assert.equal(done.body.status, 'paid');
-    assert.deepEqual(Object.keys(core.store().paid_keys).sort(), ['w_a:2026-W49', 'w_b:2026-W49']);
+    assert.deepEqual(Object.keys(mem.saved().paid_keys).sort(), ['w_a:2026-W49', 'w_b:2026-W49']);
 
     const slip = await api('GET', `payslips/w_a/${W49}`);
     assert.equal(slip.status, 200);
@@ -415,7 +305,7 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(closed.body.error.code, 'ALREADY_PAID');
 
     assert.equal(pay.calls.execute.length, 1);
-    assert.ok(!JSON.stringify(core.store()).includes('MOCK-payout'), 'tokens are never stored');
+    assert.ok(!JSON.stringify(mem.saved()).includes('MOCK-payout'), 'tokens are never stored');
   });
 
   test('an unknown outcome is shown as unknown, with no way to send again', async () => {
@@ -462,7 +352,7 @@ describe('pay runs (CONTRACT §8)', () => {
       failed.lines.map((l) => l.reference),
     );
     assert.equal(pay.calls.execute.length, 2);
-    assert.equal(core.store().payruns.length, 1);
+    assert.equal(mem.saved().payruns.length, 1);
   });
 
   test('hours changed after the preview are refused before anything is sent', async () => {
@@ -495,7 +385,7 @@ describe('pay runs (CONTRACT §8)', () => {
     });
     assert.equal(res.status, 409);
     assert.equal(res.body.error.code, 'TERMS_CHANGED');
-    assert.equal(core.store().payruns[0]!.status, 'draft');
+    assert.equal(mem.saved().payruns[0]!.status, 'draft');
   });
 
   test('a failed leg makes the run partially failed and only settled workers count as paid', async () => {
@@ -505,7 +395,7 @@ describe('pay runs (CONTRACT §8)', () => {
     const check = await api('GET', `payruns/${sent.id}`);
     assert.equal(check.body.status, 'partially_failed');
     assert.equal(check.body.lines[1].error, 'MOCK: recipient failed');
-    assert.deepEqual(Object.keys(core.store().paid_keys), ['w_a:2026-W49']);
+    assert.deepEqual(Object.keys(mem.saved().paid_keys), ['w_a:2026-W49']);
     assert.equal((await api('GET', `payslips/w_b/${W49}`)).status, 404);
   });
 
@@ -519,7 +409,7 @@ describe('pay runs (CONTRACT §8)', () => {
     const poor = await api('POST', 'payruns/preview', { period: W49 });
     assert.equal(poor.status, 402);
     assert.equal(poor.body.error.code, 'INSUFFICIENT_FUNDS');
-    assert.equal(core.store().payruns.length, 0);
+    assert.equal(mem.saved().payruns.length, 0);
 
     setup({}, '');
     const unset = await api('POST', 'payruns/preview', { period: W49 });

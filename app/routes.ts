@@ -1,41 +1,27 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { explorer } from '../src/solana/transactions.ts';
+import { calcPayRun } from './core/calc.ts';
+import { createEntry } from './core/entries.ts';
+import { payslipFor } from './core/payslip.ts';
+import { alreadyPaid, attention, nextRunId, settleRun } from './core/runs.ts';
+import { decideEntry, load, paidKey, save } from './core/store.ts';
+import { isoWeek } from './core/time.ts';
 import type {
   EntryStatus,
-  LegStatus,
   PayErrorCode,
   PayRun,
   PayRunStatus,
   Payslip,
   Store,
   TimeEntry,
-} from './contract-types.ts';
+} from './core/types.ts';
 
 export const ALFRD_PREFIX = '/api/alfrd/';
 
-/**
- * The parts of app/core the routes call. Injected so tests can fake it. Core throws errors with
- * a string `code` (BAD_TIME, NOTHING_APPROVED, NOT_PAID, ...), mapped below to HTTP statuses.
- */
-export interface Core {
-  load(): Store | Promise<Store>;
-  save(store: Store): void | Promise<void>;
-  minutesWorked(timeIn: string, timeOut: string, breakMinutes: number): number;
-  isoWeek(date: string): string;
-  calcPayRun(
-    store: Store,
-    period: string,
-    reserveWallet: string,
-  ): Omit<PayRun, 'id' | 'status' | 'created_at'>;
-  decideEntry(
-    store: Store,
-    id: string,
-    decision: { status: 'approved' } | { status: 'rejected'; reason: string },
-    manager: string,
-    now: Date,
-  ): TimeEntry;
-  payslipFor(store: Store, workerId: string, period: string): Payslip;
-  paidKey(workerId: string, period: string): string;
+/** Where data/store.json lives. Tests pass an in-memory one. */
+export interface StoreIO {
+  load(): Store;
+  save(store: Store): void;
 }
 
 export interface Tokens {
@@ -56,7 +42,7 @@ export interface Pay {
 }
 
 export interface RouteDeps {
-  core: Core;
+  store?: StoreIO;
   pay: Pay;
   reserveWallet: string;
   /** Adds an `X-Alfrd-Mock: pay` header to every response so the UI can label it MOCK. */
@@ -71,12 +57,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
 };
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PERIOD = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
-const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ENTRY_STATUSES: readonly EntryStatus[] = ['submitted', 'approved', 'rejected'];
-const SETTLED: readonly (LegStatus | undefined)[] = ['confirmed', 'finalized'];
 // Runs whose money may already be moving. A new preview or pay for the week waits on them.
 const IN_FLIGHT: readonly PayRunStatus[] = ['pending', 'unknown', 'partially_failed'];
 const CODE_STATUS: Record<string, number> = {
@@ -91,6 +73,7 @@ const CODE_STATUS: Record<string, number> = {
   BAD_PERIOD: 400,
   NOTHING_APPROVED: 400,
   NOT_SUBMITTED: 409,
+  DUPLICATE_DAY: 409,
   NOT_FOUND: 404,
   NOT_PAID: 404,
   HASH_MISMATCH: 409,
@@ -164,9 +147,9 @@ function text(body: Record<string, unknown>, key: string, max = 200): string {
     throw badRequest(`${key} must be a non-empty string of at most ${max} characters`);
   return v.trim();
 }
-function matching(body: Record<string, unknown>, key: string, pattern: RegExp): string {
+function shortText(body: Record<string, unknown>, key: string): string {
   const v = body[key];
-  if (typeof v !== 'string' || !pattern.test(v)) throw badRequest(`${key} is not valid`);
+  if (typeof v !== 'string' || v.length > 64) throw badRequest(`${key} must be a string`);
   return v;
 }
 function period(v: unknown): string {
@@ -180,7 +163,8 @@ function withStatus(run: PayRun, status: PayRunStatus): PayRun {
 }
 
 export function createAlfrdRoutes(deps: RouteDeps) {
-  const { core, pay } = deps;
+  const { pay } = deps;
+  const io: StoreIO = deps.store ?? { load: () => load(), save: (s) => save(s) };
   const now = deps.now ?? Date.now;
   const stamp = () => new Date(now()).toISOString();
 
@@ -193,6 +177,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     return next;
   }
 
+  // The original signatures and Explorer links for a week, so a refused repeat can show them.
   function paidLinks(store: Store, week: string) {
     return Object.entries(store.paid_keys)
       .filter(([key]) => key.endsWith(`:${week}`))
@@ -203,7 +188,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         explorer: explorer(v.signature),
       }));
   }
-  function alreadyPaid(store: Store, week: string, run?: PayRun): RouteError {
+  function paidError(store: Store, week: string, run?: PayRun): RouteError {
     return new RouteError(409, 'ALREADY_PAID', `${week} has already been paid.`, {
       paid: paidLinks(store, week),
       ...(run ? { run } : {}),
@@ -226,61 +211,23 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     else store.payruns[i] = run;
   }
 
-  // CONTRACT §8 step 6. paid_keys is written per worker as soon as that worker's leg settles.
-  function settle(store: Store, run: PayRun): PayRun {
-    for (const line of run.lines)
-      if (SETTLED.includes(line.status) && line.signature)
-        store.paid_keys[core.paidKey(line.worker_id, run.period)] ??= {
-          run_id: run.id,
-          signature: line.signature,
-        };
-    const legs = run.lines.map((l) => l.status);
-    if (run.totals.cis_pence > 0) legs.push(run.reserve.status);
-    if (legs.every((s) => SETTLED.includes(s)))
-      return { ...withStatus(run, 'paid'), paid_at: run.paid_at ?? stamp() };
-    if (legs.some((s) => s === 'failed')) return withStatus(run, 'partially_failed');
-    if (legs.some((s) => s !== undefined)) return withStatus(run, 'pending');
-    return run;
-  }
-
-  async function createEntry(body: Record<string, unknown>): Promise<TimeEntry> {
-    const workerId = matching(body, 'worker_id', ID);
-    const siteId = matching(body, 'site_id', ID);
-    const date = matching(body, 'date', DATE);
-    const task = text(body, 'task');
-    const timeIn = matching(body, 'time_in', TIME);
-    const timeOut = matching(body, 'time_out', TIME);
+  function addEntry(body: Record<string, unknown>): Promise<TimeEntry> {
     const breakMinutes = body.break_minutes;
-    if (typeof breakMinutes !== 'number' || !Number.isInteger(breakMinutes) || breakMinutes < 0)
+    if (typeof breakMinutes !== 'number')
       throw badRequest('break_minutes must be a whole number of minutes');
-    const minutes = core.minutesWorked(timeIn, timeOut, breakMinutes);
+    const input = {
+      worker_id: shortText(body, 'worker_id'),
+      date: shortText(body, 'date'),
+      site_id: shortText(body, 'site_id'),
+      task: text(body, 'task'),
+      time_in: shortText(body, 'time_in'),
+      time_out: shortText(body, 'time_out'),
+      break_minutes: breakMinutes,
+    };
     return locked(async () => {
-      const store = await core.load();
-      if (!store.workers.some((w) => w.id === workerId)) throw badRequest('Unknown worker_id');
-      if (!store.sites.some((s) => s.id === siteId)) throw badRequest('Unknown site_id');
-      if (
-        store.entries.some(
-          (e) => e.worker_id === workerId && e.date === date && e.status !== 'rejected',
-        )
-      )
-        throw new RouteError(409, 'DUPLICATE_DAY', `${workerId} already has hours for ${date}.`);
-      const prefix = `e_${workerId.replace(/^w_/, '')}_`;
-      let n = store.entries.filter((e) => e.id.startsWith(prefix)).length + 1;
-      while (store.entries.some((e) => e.id === `${prefix}${n}`)) n++;
-      const entry: TimeEntry = {
-        id: `${prefix}${n}`,
-        worker_id: workerId,
-        date,
-        site_id: siteId,
-        task,
-        time_in: timeIn,
-        time_out: timeOut,
-        break_minutes: breakMinutes,
-        minutes,
-        status: 'submitted',
-      };
-      store.entries.push(entry);
-      await core.save(store);
+      const store = io.load();
+      const entry = createEntry(store, input);
+      io.save(store);
       return entry;
     });
   }
@@ -289,19 +236,19 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const manager = text(body, 'manager', 100);
     const reason = approve ? undefined : text(body, 'reason', 500);
     return locked(async () => {
-      const store = await core.load();
+      const store = io.load();
       const found = store.entries.find((e) => e.id === entryId);
       // Changing hours while that week's money may be moving would make the paid hash a lie.
-      const running = found && inFlight(store, core.isoWeek(found.date));
+      const running = found && inFlight(store, isoWeek(found.date));
       if (running) throw runInProgress(running);
-      const entry = core.decideEntry(
+      const entry = decideEntry(
         store,
         entryId,
         reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
         manager,
         new Date(now()),
       );
-      await core.save(store);
+      io.save(store);
       return entry;
     });
   }
@@ -310,24 +257,27 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     if (deps.reserveWallet.trim() === '')
       throw new RouteError(503, 'NOT_CONFIGURED', 'Set ALFRD_TAX_RESERVE_ADDRESS and restart.');
     return locked(async () => {
-      const store = await core.load();
+      const store = io.load();
       const running = inFlight(store, week);
       if (running) throw runInProgress(running);
-      const calc = core.calcPayRun(store, week, deps.reserveWallet);
-      if (calc.lines.length === 0)
-        throw new RouteError(400, 'NOTHING_APPROVED', `No approved hours in ${week}.`);
-      if (calc.lines.every((l) => store.paid_keys[core.paidKey(l.worker_id, week)]))
-        throw alreadyPaid(store, week);
+      const calc = calcPayRun(store, week, deps.reserveWallet);
+      if (
+        alreadyPaid(
+          store,
+          week,
+          calc.lines.map((l) => l.worker_id),
+        )
+      )
+        throw paidError(store, week);
       // A draft or failed run for the week is previewed again in place: same id, same references.
       const previous = store.payruns.find(
         (r) => r.period === week && (r.status === 'draft' || r.status === 'failed'),
       );
-      const id =
-        previous?.id ?? `run_${week}_${store.payruns.filter((r) => r.period === week).length + 1}`;
+      const id = previous?.id ?? nextRunId(store, week);
       const run: PayRun = { ...calc, id, status: 'draft', created_at: stamp() };
       const { payoutToken, reserveToken, balance } = await pay.previewRun(run);
       putRun(store, run);
-      await core.save(store);
+      io.save(store);
       return { run, tokens: { payoutToken, reserveToken }, balance };
     });
   }
@@ -344,14 +294,14 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       reserveToken: tokens.reserveToken,
     };
     return locked(async () => {
-      const store = await core.load();
+      const store = io.load();
       const draft = store.payruns.find((r) => r.id === runId);
       if (!draft) throw notFound('No such pay run');
-      if (draft.status === 'paid') throw alreadyPaid(store, draft.period, draft);
+      if (draft.status === 'paid') throw paidError(store, draft.period, draft);
       if (IN_FLIGHT.includes(draft.status)) throw runInProgress(draft);
       if (draft.status !== 'draft')
         throw new RouteError(409, 'NOT_PREVIEWED', `Preview ${draft.period} again before paying.`);
-      if (core.calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
+      if (calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
         throw new RouteError(
           409,
           'TERMS_CHANGED',
@@ -364,7 +314,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         status: 'unknown',
         error: { code: 'OUTCOME_UNKNOWN', message: 'Sent to the provider; no answer yet.' },
       });
-      await core.save(store);
+      io.save(store);
       let run: PayRun;
       try {
         run = withStatus(await pay.executeRun(draft, approved), 'pending');
@@ -377,13 +327,13 @@ export function createAlfrdRoutes(deps: RouteDeps) {
           code === 'INSUFFICIENT_FUNDS'
         ) {
           putRun(store, draft);
-          await core.save(store);
+          io.save(store);
           throw toRouteError(e);
         }
         if (code === 'ALREADY_PAID') {
           putRun(store, withStatus(draft, 'pending'));
-          await core.save(store);
-          throw alreadyPaid(store, draft.period, withStatus(draft, 'pending'));
+          io.save(store);
+          throw paidError(store, draft.period, withStatus(draft, 'pending'));
         }
         run =
           code === 'PROVIDER_ERROR'
@@ -395,14 +345,14 @@ export function createAlfrdRoutes(deps: RouteDeps) {
               };
       }
       putRun(store, run);
-      await core.save(store);
+      io.save(store);
       return run;
     });
   }
 
   function getRun(runId: string) {
     return locked(async () => {
-      const store = await core.load();
+      const store = io.load();
       const stored = store.payruns.find((r) => r.id === runId);
       if (!stored) throw notFound('No such pay run');
       if (!IN_FLIGHT.includes(stored.status)) return stored;
@@ -413,21 +363,21 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         if (errorCode(e) === 'OUTCOME_UNKNOWN') return stored;
         throw e;
       }
-      const run = settle(store, { ...refreshed, status: stored.status });
-      putRun(store, run);
-      await core.save(store);
+      // Core writes paid_keys per settled worker leg and puts the run back in the store.
+      const run = settleRun(store, { ...refreshed, status: stored.status }, new Date(now()));
+      io.save(store);
       return run;
     });
   }
 
   async function payslip(workerId: string, week: string): Promise<Payslip> {
-    return core.payslipFor(await core.load(), workerId, week);
+    return payslipFor(io.load(), workerId, week);
   }
 
   async function verify(workerId: string, week: string) {
-    const store = await core.load();
-    const slip = core.payslipFor(store, workerId, week);
-    const runId = store.paid_keys[core.paidKey(workerId, week)]?.run_id;
+    const store = io.load();
+    const slip = payslipFor(store, workerId, week);
+    const runId = store.paid_keys[paidKey(workerId, week)]?.run_id;
     const run = store.payruns.find((r) => r.id === runId);
     return {
       worker: await pay.verifyLeg(slip.signature, slip.worker.wallet, slip.usdc),
@@ -435,16 +385,6 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         run?.reserve.signature && run.totals.cis_pence > 0
           ? await pay.verifyLeg(run.reserve.signature, run.reserve.wallet, run.reserve.usdc)
           : null,
-    };
-  }
-
-  async function attention() {
-    const store = await core.load();
-    return {
-      submitted: store.entries.filter((e) => e.status === 'submitted'),
-      pending: store.payruns.filter((r) => r.status === 'pending'),
-      failed: store.payruns.filter((r) => r.status === 'failed' || r.status === 'partially_failed'),
-      unknown: store.payruns.filter((r) => r.status === 'unknown'),
     };
   }
 
@@ -456,22 +396,24 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const post = req.method === 'POST';
     let m: RegExpExecArray | null;
 
-    if (get && path === 'workers') return (await core.load()).workers;
-    if (get && path === 'sites') return (await core.load()).sites;
-    if (get && path === 'attention') return attention();
+    if (get && path === 'workers') return io.load().workers;
+    if (get && path === 'sites') return io.load().sites;
+    if (get && path === 'attention') return attention(io.load());
     if (path === 'entries') {
-      if (post) return createEntry(await readBody(req));
+      if (post) return addEntry(await readBody(req));
       if (get) {
         const week = url.searchParams.get('period');
         const status = url.searchParams.get('status');
         if (status !== null && !ENTRY_STATUSES.includes(status as EntryStatus))
           throw badRequest('status must be submitted, approved or rejected');
         const wanted = week === null ? null : period(week);
-        return (await core.load()).entries.filter(
-          (e) =>
-            (wanted === null || core.isoWeek(e.date) === wanted) &&
-            (status === null || e.status === status),
-        );
+        return io
+          .load()
+          .entries.filter(
+            (e) =>
+              (wanted === null || isoWeek(e.date) === wanted) &&
+              (status === null || e.status === status),
+          );
       }
     }
     if (post && (m = /^entries\/([A-Za-z0-9_-]{1,64})\/(approve|reject)$/.exec(path)))
