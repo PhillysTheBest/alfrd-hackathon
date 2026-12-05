@@ -1,0 +1,129 @@
+{
+  "_about": "DEMO SEED DATA (not real people). CONTRACT §5 workers and site, week 2026-W49, every entry submitted. On screen the manager approves all but e_b_4, which is rejected with \"not on site\". Wallets are placeholders: pass the two workers' devnet public addresses to npm run alfrd:seed.",
+  "workers": [
+    {
+      "id": "w_a",
+      "name": "Worker A",
+      "wallet": "WORKER_A_DEVNET_PUBLIC_ADDRESS",
+      "rate_type": "hourly",
+      "rate_pence": 2200,
+      "cis_status": "registered"
+    },
+    {
+      "id": "w_b",
+      "name": "Worker B",
+      "wallet": "WORKER_B_DEVNET_PUBLIC_ADDRESS",
+      "rate_type": "day",
+      "rate_pence": 18000,
+      "cis_status": "gross"
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_leeds_01",
+      "name": "Leeds, plot 14"
+    }
+  ],
+  "entries": [
+    {
+      "id": "e_a_1",
+      "worker_id": "w_a",
+      "date": "2026-11-30",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "07:30",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_a_2",
+      "worker_id": "w_a",
+      "date": "2026-12-01",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "07:30",
+      "time_out": "16:30",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_a_3",
+      "worker_id": "w_a",
+      "date": "2026-12-02",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "07:30",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_a_4",
+      "worker_id": "w_a",
+      "date": "2026-12-03",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "08:00",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_a_5",
+      "worker_id": "w_a",
+      "date": "2026-12-04",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "07:30",
+      "time_out": "15:30",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_b_1",
+      "worker_id": "w_b",
+      "date": "2026-11-30",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "08:00",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_b_2",
+      "worker_id": "w_b",
+      "date": "2026-12-01",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "08:00",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_b_3",
+      "worker_id": "w_b",
+      "date": "2026-12-02",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "08:00",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_b_4",
+      "worker_id": "w_b",
+      "date": "2026-12-03",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "08:00",
+      "time_out": "16:00",
+      "break_minutes": 30
+    },
+    {
+      "id": "e_b_5",
+      "worker_id": "w_b",
+      "date": "2026-12-04",
+      "site_id": "site_leeds_01",
+      "task": "Blockwork, plot 14",
+      "time_in": "08:00",
+      "time_out": "16:00",
+      "break_minutes": 30
+    }
+  ]
+}
