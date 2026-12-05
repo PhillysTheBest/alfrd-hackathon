@@ -5,10 +5,12 @@ import { hashInput, type IntentStore, type Kind } from '../../examples/alfrd-kit
 import {
   createOperations,
   OperationError,
+  parseInvoice,
   parsePayout,
   parseTransfer,
 } from '../../examples/alfrd-kit/operations.ts';
 import { ApiError, type Client, type Fetch } from '../../src/payments/client.ts';
+import { invoiceStatus as kitInvoiceStatus } from '../../src/payments/invoices.ts';
 import { getPayout } from '../../src/payments/payouts.ts';
 import { getTransfer } from '../../src/payments/transfers.ts';
 import { formatUnits, units } from '../../src/payments/values.ts';
@@ -55,6 +57,42 @@ export interface LegCheck {
   rejections: { code: string; reason: string }[];
   explorer: string;
 }
+
+/** The fields of a CONTRACT v1.4 ClientInvoice that app/pay needs. reference is the invoice id. */
+export interface InvoiceRequest {
+  reference: string;
+  usdc: string;
+}
+
+export type InvoiceStatus =
+  'draft' | 'awaiting_payment' | 'paid' | 'canceled' | 'expired' | 'unknown';
+
+export interface InvoiceCreated {
+  invoice_id: string;
+  /**
+   * SDP's hosted payer link. Anyone with it can pay the invoice, so the kit shows it once and
+   * never stores it: it is null on a repeat call for an invoice SDP already accepted.
+   */
+  payment_url: string | null;
+  status: InvoiceStatus;
+  /** true when SDP had already accepted this reference and nothing new was created. */
+  repeated: boolean;
+}
+
+export interface InvoiceState {
+  status: InvoiceStatus;
+  invoice_id?: string;
+  /** The transfer that paid the invoice, once SDP links one. */
+  signature?: string;
+  transfer_status?: LegStatus;
+}
+
+/** The kit's invoice expiry window is 15 to 1440 minutes. */
+const INVOICE_MINUTES = 1440;
+
+const INVOICE_STATUSES: readonly string[] = ['awaiting_payment', 'paid', 'canceled', 'expired'];
+const invoiceState = (v: unknown): InvoiceStatus =>
+  typeof v === 'string' && INVOICE_STATUSES.includes(v) ? (v as InvoiceStatus) : 'unknown';
 
 interface KitView {
   providerId?: unknown;
@@ -408,7 +446,91 @@ export function createPay(deps: PayDeps) {
     };
   }
 
-  return { previewRun, executeRun, refreshRun, verifyLeg };
+  const invoiceBody = (inv: InvoiceRequest) => ({
+    reference: inv.reference,
+    amount: inv.usdc,
+    minutes: INVOICE_MINUTES,
+  });
+
+  /**
+   * CONTRACT v1.4. Creates the SDP payment request for one invoice stage, through the kit's
+   * preview and execute, so the intent is saved before SDP is called. Idempotent by reference: an
+   * accepted invoice is returned with repeated: true, and an unanswered one is never resent.
+   */
+  async function createInvoice(inv: InvoiceRequest): Promise<InvoiceCreated> {
+    configured();
+    let terms: unknown;
+    try {
+      terms = parseInvoice(invoiceBody(inv), Date.now()).terms;
+    } catch (e) {
+      throw new PayError('PROVIDER_ERROR', `Invoice ${inv.reference}: ${message(e)}`);
+    }
+    const found = await prior('invoice', inv.reference, terms);
+    if (noAnswer(found?.status))
+      throw new PayError(
+        'OUTCOME_UNKNOWN',
+        `No answer is recorded for invoice ${inv.reference}. Check its status; do not resend.`,
+      );
+    if (found?.status === 'accepted' && found.providerId)
+      return {
+        invoice_id: found.providerId,
+        payment_url: null,
+        status: invoiceState(obj(found.result).invoiceStatus),
+        repeated: true,
+      };
+
+    let view: Record<string, unknown>;
+    try {
+      const preview = obj(await operations.preview('invoice', invoiceBody(inv)));
+      if (typeof preview.token !== 'string')
+        throw new PayError('PROVIDER_ERROR', `The kit refused invoice ${inv.reference}.`);
+      view = obj(await operations.execute({ token: preview.token }));
+    } catch (e) {
+      if (e instanceof OperationError) {
+        if (e.status === 503) throw new PayError('NOT_CONFIGURED', e.message);
+        if (e.status === 409) throw new PayError('TERMS_CHANGED', e.message);
+        throw new PayError('PROVIDER_ERROR', e.message);
+      }
+      if (e instanceof ApiError) {
+        const after = await intents.read('invoice', inv.reference);
+        if (after?.status === 'error') throw new PayError('PROVIDER_ERROR', e.message);
+        throw new PayError(
+          'OUTCOME_UNKNOWN',
+          `${e.message}. We don't know yet if SDP created invoice ${inv.reference}; check status.`,
+        );
+      }
+      throw e;
+    }
+    if (typeof view.providerId !== 'string')
+      throw new PayError('OUTCOME_UNKNOWN', `SDP gave no id for invoice ${inv.reference}.`);
+    return {
+      invoice_id: view.providerId,
+      payment_url: typeof view.paymentUrl === 'string' ? view.paymentUrl : null,
+      status: invoiceState(obj(view.detail).invoiceStatus),
+      repeated: view.repeated === true,
+    };
+  }
+
+  /**
+   * CONTRACT v1.4. One SDP read for the invoice, plus one for its paying transfer once SDP links
+   * it. Never creates anything. draft: nothing was created yet, or SDP refused it (safe to create).
+   */
+  async function invoiceStatus(inv: InvoiceRequest): Promise<InvoiceState> {
+    const found = await intents.read('invoice', inv.reference);
+    if (!found || found.status === 'error' || found.status === 'planned')
+      return { status: 'draft' };
+    if (!found.providerId) return { status: 'unknown' };
+    const { client } = configured();
+    const { invoice, transfer } = await kitInvoiceStatus(client, found.providerId);
+    const out: InvoiceState = { status: invoiceState(invoice.status), invoice_id: invoice.id };
+    if (transfer) {
+      out.transfer_status = legStatus(transfer.status);
+      if (transfer.signature) out.signature = transfer.signature;
+    }
+    return out;
+  }
+
+  return { previewRun, executeRun, refreshRun, verifyLeg, createInvoice, invoiceStatus };
 }
 
 export interface KitPayOptions {
