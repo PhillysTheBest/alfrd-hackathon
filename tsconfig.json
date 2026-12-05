@@ -21,6 +21,7 @@
     "tools/**/*.ts",
     "integrations/**/*.ts",
     "examples/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "app/**/*.ts"
   ]
 }
