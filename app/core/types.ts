@@ -39,6 +39,21 @@ export interface TimeEntry {
   reject_reason?: string;
 }
 
+// CONTRACT v1.4. A worker's receipt for materials or travel on a job. Approved expenses are paid back
+// in the same worker leg as the hours for the ISO week of `date`, outside CIS and the §4 hash.
+export interface Expense {
+  id: string; // "x_a_1"
+  worker_id: string;
+  job_id: string;
+  date: string; // YYYY-MM-DD; the pay run of isoWeek(date) pays it back
+  amount_pence: number; // whole pence, > 0
+  what: string; // "Mortar mix, 10 bags"
+  status: EntryStatus;
+  decided_by?: string;
+  decided_at?: string;
+  reject_reason?: string;
+}
+
 // CONTRACT §7. Lives here so core has no dependency on app/pay; app/pay re-exports it.
 export type PayErrorCode =
   | 'ALREADY_PAID' // paid_keys hit, or the kit returned repeated: true
@@ -62,8 +77,11 @@ export interface PayLine {
   gross_pence: number;
   cis_pct: 0 | 20 | 30;
   cis_pence: number;
-  net_pence: number;
-  usdc: string; // decimal string at demo scale, e.g. "6.952000"
+  net_pence: number; // labour only: gross - cis
+  // v1.4, present only when the worker has approved expenses this week (so older runs are unchanged)
+  expense_ids?: string[];
+  expenses_pence?: number; // outside CIS and the §4 hash
+  usdc: string; // (net_pence + expenses_pence) at demo scale, e.g. "6.952000"
   reference: string; // per-recipient SDP reference: `${worker_id}-${period}`, e.g. "w_a-2026-W49"
   status?: LegStatus; // from the SDP batch
   signature?: string; // the on-chain transaction that paid this worker
@@ -74,7 +92,7 @@ export interface PayRun {
   period: string; // "2026-W49"
   status: PayRunStatus;
   lines: PayLine[];
-  totals: { gross_pence: number; cis_pence: number; net_pence: number };
+  totals: { gross_pence: number; cis_pence: number; net_pence: number; expenses_pence?: number };
   reserve: {
     wallet: string;
     usdc: string;
@@ -97,6 +115,7 @@ export interface Store {
   entries: TimeEntry[];
   payruns: PayRun[];
   paid_keys: Record<string, { run_id: string; signature: string }>; // key = `${worker_id}:${period}`, written when that worker's leg is confirmed
+  expenses?: Expense[]; // v1.4; optional so an older store still loads
 }
 
 // CONTRACT §9
@@ -117,7 +136,10 @@ export interface Payslip {
   cis_pct: number;
   cis_pence: number;
   net_pence: number;
-  usdc: string;
+  // v1.4, present only when this leg paid back expenses
+  expenses?: { id: string; date: string; job_id: string; what: string; amount_pence: number }[];
+  expenses_pence?: number;
+  usdc: string; // net_pence + expenses_pence at demo scale
   status: LegStatus;
   signature: string;
   explorer: string;
