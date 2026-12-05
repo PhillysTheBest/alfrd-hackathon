@@ -75,6 +75,8 @@ export interface InvoiceCreated {
    */
   payment_url: string | null;
   status: InvoiceStatus;
+  /** When SDP lets the payer link lapse (24 h after creation). */
+  expires_at?: string;
   /** true when SDP had already accepted this reference and nothing new was created. */
   repeated: boolean;
 }
@@ -93,6 +95,11 @@ const INVOICE_MINUTES = 1440;
 const INVOICE_STATUSES: readonly string[] = ['awaiting_payment', 'paid', 'canceled', 'expired'];
 const invoiceState = (v: unknown): InvoiceStatus =>
   typeof v === 'string' && INVOICE_STATUSES.includes(v) ? (v as InvoiceStatus) : 'unknown';
+
+const expiry = (detail: unknown): { expires_at?: string } => {
+  const at = obj(detail).expiresAt;
+  return typeof at === 'string' ? { expires_at: at } : {};
+};
 
 interface KitView {
   providerId?: unknown;
@@ -476,6 +483,7 @@ export function createPay(deps: PayDeps) {
         invoice_id: found.providerId,
         payment_url: null,
         status: invoiceState(obj(found.result).invoiceStatus),
+        ...expiry(found.result),
         repeated: true,
       };
 
@@ -507,6 +515,7 @@ export function createPay(deps: PayDeps) {
       invoice_id: view.providerId,
       payment_url: typeof view.paymentUrl === 'string' ? view.paymentUrl : null,
       status: invoiceState(obj(view.detail).invoiceStatus),
+      ...expiry(view.detail),
       repeated: view.repeated === true,
     };
   }

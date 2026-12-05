@@ -585,6 +585,7 @@ test('createInvoice creates one SDP payment request and shows the payer link onc
     assert.equal(first.invoice_id, 'inv_1');
     assert.equal(first.status, 'awaiting_payment');
     assert.equal(first.repeated, false);
+    assert.ok(Date.parse(first.expires_at ?? '') > Date.now());
     assert.match(first.payment_url ?? '', /\/pay\/secret-link-token$/);
     const posts = t.sdp.posts.filter((p) => p.path === INVOICE_POST);
     assert.equal(posts.length, 1);
@@ -592,6 +593,8 @@ test('createInvoice creates one SDP payment request and shows the payer link onc
 
     // Same reference again: nothing new is created, and the link is not handed out again.
     const again = await t.pay.createInvoice(stage);
+    assert.equal(again.expires_at, first.expires_at);
+    delete again.expires_at;
     assert.deepEqual(again, {
       invoice_id: 'inv_1',
       payment_url: null,
