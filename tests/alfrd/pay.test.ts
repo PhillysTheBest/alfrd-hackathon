@@ -11,7 +11,7 @@ import { createIntentStore } from '../../examples/alfrd-kit/intents.ts';
 import { createOperations } from '../../examples/alfrd-kit/operations.ts';
 import { calcPayRun } from '../../app/core/calc.ts';
 import type { PayRun } from '../../app/core/types.ts';
-import { createKitPay, createPay, PayError } from '../../app/pay/index.ts';
+import { ACCEPTED_TOKEN, createKitPay, createPay, PayError } from '../../app/pay/index.ts';
 import { createAlfrdRoutes } from '../../app/routes.ts';
 import { ApiError, type Client, type Fetch } from '../../src/payments/client.ts';
 import { fake } from '../helpers/fake-sdp.ts';
@@ -35,8 +35,11 @@ function goldenRun(): PayRun {
 }
 
 // Devnet RPC stand-in: every transaction reads as not finalized yet. No test reaches the network.
-const rpcPending = (async () =>
-  new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }))) as Fetch;
+let rpcCalls = 0;
+const rpcPending = (async () => {
+  rpcCalls++;
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }));
+}) as Fetch;
 
 async function setup(options: { usdc?: string; client?: (inner: Client) => Client } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'alfrd-pay-'));
@@ -247,7 +250,8 @@ test('a reserve error after the batch is accepted is recorded, and a retry sends
 
     t.sdp.state.failSend = null;
     const tokens = await t.pay.previewRun(run);
-    assert.equal(tokens.payoutToken, '', 'the accepted batch is not previewed again');
+    assert.equal(tokens.payoutToken, ACCEPTED_TOKEN, 'the accepted batch is not previewed again');
+    assert.notEqual(tokens.reserveToken, '');
     const retried = await t.pay.executeRun(run, tokens);
     assert.equal(retried.status, 'pending');
     assert.equal(t.batches().length, 1);
@@ -452,6 +456,133 @@ test('an expired or invalid approval gives PROVIDER_ERROR and sends nothing', as
     assert.equal(t.sdp.posts.length, 0);
     const retried = await t.pay.executeRun(run, await t.pay.previewRun(run));
     assert.equal(retried.status, 'pending');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+// The batch as SDP may report it: every recipient settled, its transfer linked only by id.
+const unlinkedBatch =
+  (transferId: string | null, status = 'confirmed') =>
+  (inner: Client): Client => ({
+    post: (path, body, key) => inner.post(path, body, key),
+    async get(path) {
+      const v = (await inner.get(path)) as Record<string, any>;
+      if (path !== '/v1/payments/transfer-batches/batch_1') return v;
+      v.recipients = v.recipients.map((r: Record<string, unknown>) => ({
+        ...r,
+        status,
+        transferId,
+      }));
+      v.transfers = [];
+      return v;
+    },
+  });
+
+test('refresh reads a transfer the batch does not list, by its id', async () => {
+  const t = await setup({ client: unlinkedBatch('xfr1') });
+  try {
+    const run = goldenRun();
+    const sent = await t.pay.executeRun(run, await t.pay.previewRun(run));
+    t.sdp.settle();
+    const fresh = await t.pay.refreshRun(sent);
+    assert.deepEqual(
+      fresh.lines.map((l) => [l.status, l.signature]),
+      [
+        ['finalized', sig],
+        ['finalized', sig],
+      ],
+    );
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a settled leg with no signature stays processing, so the week is not marked paid', async () => {
+  const t = await setup({ client: unlinkedBatch(null) });
+  try {
+    const run = goldenRun();
+    const sent = await t.pay.executeRun(run, await t.pay.previewRun(run));
+    const fresh = await t.pay.refreshRun(sent);
+    assert.deepEqual(
+      fresh.lines.map((l) => [l.status, l.signature]),
+      [
+        ['processing', undefined],
+        ['processing', undefined],
+      ],
+    );
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('refresh makes one batch read and one transfer read, and no chain RPC call', async () => {
+  const t = await setup({ client: settledBatch() });
+  try {
+    const run = goldenRun();
+    const sent = await t.pay.executeRun(run, await t.pay.previewRun(run));
+    const before = { calls: t.sdp.calls.length, rpc: rpcCalls };
+    await t.pay.refreshRun(sent);
+    assert.deepEqual(t.sdp.calls.slice(before.calls), [
+      'GET /v1/payments/transfer-batches/batch_1',
+      'GET /v1/payments/transfers/xfr1',
+    ]);
+    assert.equal(rpcCalls, before.rpc);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('refresh clears a recovered line error and reports a failed reserve with a reason', async () => {
+  const t = await setup({ client: settledBatch() });
+  try {
+    const run = goldenRun();
+    const sent = await t.pay.executeRun(run, await t.pay.previewRun(run));
+    sent.lines[0]!.error = 'earlier hiccup';
+    t.sdp.state.transferStatus = 'failed';
+    const fresh = await t.pay.refreshRun(sent);
+    assert.equal(fresh.lines[0]!.error, undefined);
+    assert.equal(fresh.reserve.status, 'failed');
+    assert.equal(fresh.error?.code, 'PROVIDER_ERROR');
+    assert.match(fresh.error!.message, /CIS reserve transfer failed/);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an intent left "submitted" by a crash is treated as unknown and never resent', async () => {
+  const t = await setup();
+  try {
+    const run = goldenRun();
+    const tokens = await t.pay.previewRun(run);
+    t.sdp.state.failBatch = new Error('process stopped mid-call');
+    await rejectsWith(t.pay.executeRun(run, tokens), 'OUTCOME_UNKNOWN');
+    const left = await t.intents.read('payout', run.payout_reference);
+    await t.intents.write({ ...left!, status: 'submitted' });
+    t.sdp.state.failBatch = null;
+
+    await rejectsWith(t.pay.previewRun(run), 'OUTCOME_UNKNOWN');
+    await rejectsWith(
+      t.pay.executeRun(run, { payoutToken: 'tok-stale', reserveToken: '' }),
+      'OUTCOME_UNKNOWN',
+    );
+    await rejectsWith(t.pay.refreshRun(run), 'OUTCOME_UNKNOWN');
+    assert.equal(t.batches().length, 1);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the accepted-leg token never reaches the kit for a leg that was not accepted', async () => {
+  const t = await setup();
+  try {
+    const run = goldenRun();
+    await t.pay.previewRun(run);
+    await rejectsWith(
+      t.pay.executeRun(run, { payoutToken: ACCEPTED_TOKEN, reserveToken: ACCEPTED_TOKEN }),
+      'PROVIDER_ERROR',
+    );
+    assert.equal(t.sdp.posts.length, 0);
   } finally {
     await t.cleanup();
   }

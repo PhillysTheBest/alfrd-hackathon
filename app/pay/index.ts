@@ -10,6 +10,7 @@ import {
 } from '../../examples/alfrd-kit/operations.ts';
 import { ApiError, type Client, type Fetch } from '../../src/payments/client.ts';
 import { getPayout } from '../../src/payments/payouts.ts';
+import { getTransfer } from '../../src/payments/transfers.ts';
 import { formatUnits, units } from '../../src/payments/values.ts';
 import { balance, type Wallet } from '../../src/payments/wallets.ts';
 import { inspectTransaction } from '../../src/solana/transactions.ts';
@@ -40,7 +41,11 @@ export interface PayDeps {
   fetcher?: Fetch;
 }
 
-/** Same shape as Tokens in app/routes.ts. An empty token means that leg has nothing to send. */
+/**
+ * Same shape as Tokens in app/routes.ts. An empty reserve token means the week has no CIS.
+ * ACCEPTED_TOKEN stands for a leg SDP already accepted, which executeRun never sends again.
+ */
+export const ACCEPTED_TOKEN = 'already-accepted';
 export interface RunTokens {
   payoutToken: string;
   reserveToken: string;
@@ -90,6 +95,14 @@ function legStatus(v: unknown): LegStatus {
   if (v === 'archived') return 'failed';
   return typeof v === 'string' && LEG_STATUSES.includes(v) ? (v as LegStatus) : 'pending';
 }
+// A leg is only reported settled once there is a transaction to show for it: settleRun writes
+// paid_keys from the signature, and the payslip links to it.
+function signed(status: LegStatus, signature: string | undefined): LegStatus {
+  return (status === 'confirmed' || status === 'finalized') && !signature ? 'processing' : status;
+}
+// "submitted" is written just before the SDP call; left behind, the process stopped mid-call.
+// Either way SDP's answer was never recorded, so the leg is checked, never resent.
+const noAnswer = (status: string | undefined) => status === 'unknown' || status === 'submitted';
 
 export function createPay(deps: PayDeps) {
   const { operations, intents } = deps;
@@ -145,7 +158,7 @@ export function createPay(deps: PayDeps) {
   ): Promise<LegOutcome> {
     const found = await prior(kind, reference, terms);
     // The kit would resend an intent whose outcome is unknown; we refuse until status resolves it.
-    if (found?.status === 'unknown')
+    if (noAnswer(found?.status))
       return {
         ok: false,
         code: 'OUTCOME_UNKNOWN',
@@ -159,7 +172,8 @@ export function createPay(deps: PayDeps) {
       };
     // Nothing was sent for a missing or expired approval, so the same references can be retried.
     const notSent = `The approval for ${reference} is missing or expired. Preview again; nothing was sent.`;
-    if (!token) return { ok: false, code: 'PROVIDER_ERROR', message: notSent };
+    if (!token || token === ACCEPTED_TOKEN)
+      return { ok: false, code: 'PROVIDER_ERROR', message: notSent };
     try {
       const view = obj(await operations.execute({ token })) as KitView;
       return { ok: true, view, repeated: view.repeated === true };
@@ -215,7 +229,7 @@ export function createPay(deps: PayDeps) {
       ['payout', payout],
       ['reserve', reserve],
     ] as const)
-      if (found?.status === 'unknown')
+      if (noAnswer(found?.status))
         throw new PayError(
           'OUTCOME_UNKNOWN',
           `The ${leg} for ${run.period} has no recorded answer. Check status before anything else.`,
@@ -239,8 +253,12 @@ export function createPay(deps: PayDeps) {
       );
 
     return {
-      payoutToken: sendPayout ? await kitPreview('payout', payoutBody(run)) : '',
-      reserveToken: sendReserve ? await kitPreview('transfer', reserveBody(run)) : '',
+      payoutToken: sendPayout ? await kitPreview('payout', payoutBody(run)) : ACCEPTED_TOKEN,
+      reserveToken: !needsReserve(run)
+        ? ''
+        : sendReserve
+          ? await kitPreview('transfer', reserveBody(run))
+          : ACCEPTED_TOKEN,
       balance: formatUnits(have),
       // SDP estimates batch fees only once recipients are registered, which happens at execute.
       fees: null,
@@ -304,51 +322,68 @@ export function createPay(deps: PayDeps) {
     return out;
   }
 
-  async function kitStatus(kind: Kind, reference: string) {
-    try {
-      return obj(await operations.status(kind, reference));
-    } catch (e) {
-      if (e instanceof OperationError && e.status === 404) return null;
-      throw e;
-    }
+  /**
+   * The provider id the kit saved for a leg. null: never sent, or SDP refused it (nothing to read).
+   * Throws OUTCOME_UNKNOWN when a send was attempted but SDP's answer was never recorded.
+   */
+  async function providerId(kind: Kind, reference: string, period: string) {
+    const found = await intents.read(kind, reference);
+    if (!found || found.status === 'error') return null;
+    if (found.providerId) return found.providerId;
+    throw new PayError(
+      'OUTCOME_UNKNOWN',
+      `SDP has no record we can read yet for ${period}. Check again; do not resend.`,
+    );
   }
 
   /**
-   * CONTRACT §7, §8 step 6. Reads the batch and the reserve transfer and writes each leg's status
-   * and signature. Never sends. Core's settleRun then writes paid_keys and the final run status.
-   * Throws OUTCOME_UNKNOWN while SDP has no record of a leg that was sent.
+   * CONTRACT §7, §8 step 6. Reads the batch and the reserve transfer from SDP (one call each, no
+   * chain RPC) and writes each leg's status and signature. Never sends. Core's settleRun then
+   * writes paid_keys and the final run status. Throws OUTCOME_UNKNOWN while SDP has no record of
+   * a leg that was sent.
    */
   async function refreshRun(run: PayRun): Promise<PayRun> {
     const out = structuredClone(run);
     const { client } = configured();
-    let unresolved = false;
 
-    const p = await kitStatus('payout', run.payout_reference);
-    if (p && typeof p.providerId === 'string') {
-      out.batch_id = p.providerId;
-      const batch = await getPayout(client, p.providerId);
+    const batchId = await providerId('payout', run.payout_reference, run.period);
+    const reserveId = needsReserve(run)
+      ? await providerId('transfer', run.reserve.reference, run.period)
+      : null;
+
+    if (batchId) {
+      out.batch_id = batchId;
+      const batch = await getPayout(client, batchId);
       for (const line of out.lines) {
         const r = batch.recipients.find((x) => x.reference === line.reference);
         if (!r) continue;
-        const t = r.transferId ? batch.transfers.find((x) => x.id === r.transferId) : undefined;
-        line.status = r.status === 'failed' || !t ? legStatus(r.status) : t.status;
+        // SDP may not list a recipient's transfer in the batch; then it is read on its own.
+        const t = r.transferId
+          ? (batch.transfers.find((x) => x.id === r.transferId) ??
+            (await getTransfer(client, r.transferId)))
+          : undefined;
         if (t?.signature) line.signature = t.signature;
+        line.status = signed(
+          r.status === 'failed' || r.status === 'archived' || !t ? legStatus(r.status) : t.status,
+          line.signature,
+        );
         const error = r.error ?? t?.error;
         if (error) line.error = error;
+        else delete line.error;
       }
-    } else if (p && p.status !== 'error') unresolved = true;
-
-    if (needsReserve(run)) {
-      const r = await kitStatus('transfer', run.reserve.reference);
-      if (r && typeof r.providerId === 'string') applyReserve(out, r);
-      else if (r && r.status !== 'error') unresolved = true;
     }
 
-    if (unresolved)
-      throw new PayError(
-        'OUTCOME_UNKNOWN',
-        `SDP has no record we can read yet for ${run.period}. Check again; do not resend.`,
-      );
+    if (reserveId) {
+      const t = await getTransfer(client, reserveId);
+      if (t.signature) out.reserve.signature = t.signature;
+      out.reserve.status = signed(t.status, out.reserve.signature);
+      if (t.status === 'failed')
+        out.error = {
+          code: 'PROVIDER_ERROR',
+          message: `CIS reserve transfer failed: ${t.error ?? 'no reason given by SDP'}`,
+        };
+    }
+
     if (out.error?.code === 'OUTCOME_UNKNOWN') delete out.error;
     if (out.status === 'unknown') out.status = 'pending';
     return out;
