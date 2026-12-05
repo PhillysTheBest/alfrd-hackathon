@@ -34,6 +34,13 @@ export function payslipFor(store: Store, worker_id: string, period: string): Pay
       ...(e.reject_reason !== undefined ? { reject_reason: e.reject_reason } : {}),
     }));
 
+  // v1.4: the expenses this leg paid back, as stored on the line (never recomputed).
+  const expenses = (line.expense_ids ?? []).map((id) => {
+    const x = (store.expenses ?? []).find((e) => e.id === id);
+    if (!x) throw new CoreError('NOT_FOUND', `No expense ${id}`);
+    return { id: x.id, date: x.date, job_id: x.job_id, what: x.what, amount_pence: x.amount_pence };
+  });
+
   return {
     worker: {
       id: worker.id,
@@ -49,6 +56,7 @@ export function payslipFor(store: Store, worker_id: string, period: string): Pay
     cis_pct: line.cis_pct,
     cis_pence: line.cis_pence,
     net_pence: line.net_pence,
+    ...(line.expense_ids?.length ? { expenses, expenses_pence: line.expenses_pence ?? 0 } : {}),
     usdc: line.usdc,
     status: line.status, // exactly as the provider reported it; never upgraded
     signature: line.signature,

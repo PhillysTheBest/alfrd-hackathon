@@ -2,7 +2,7 @@
 import { formatUnits } from '../../src/payments/values.ts';
 import { canonicalText, references, timesheetHash } from './hash.ts';
 import { CoreError, isoWeek } from './time.ts';
-import { CIS_PCT, type PayLine, type PayRun, type Store } from './types.ts';
+import { CIS_PCT, type Expense, type PayLine, type PayRun, type Store } from './types.ts';
 
 /** Demo scale (CONTRACT §1): £1 = 0.01 test USDC, so usdc_base = pence × 100. */
 export function penceToUsdc(pence: number): string {
@@ -12,6 +12,28 @@ export function penceToUsdc(pence: number): string {
 }
 
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * CONTRACT v1.4: a worker's approved expenses dated in `period`, sorted by (date, id). Submitted and
+ * rejected expenses are never paid. They are paid back only in a week the worker also has approved
+ * hours, because the expenses ride in that worker's leg.
+ */
+export function approvedExpenses(
+  store: Pick<Store, 'expenses'>,
+  worker_id: string,
+  period: string,
+): Expense[] {
+  return (store.expenses ?? [])
+    .filter(
+      (x) => x.worker_id === worker_id && x.status === 'approved' && isoWeek(x.date) === period,
+    )
+    .sort((a, b) => byKey(a.date, b.date) || byKey(a.id, b.id))
+    .map((x) => {
+      if (!Number.isSafeInteger(x.amount_pence) || x.amount_pence <= 0)
+        throw new CoreError('BAD_AMOUNT', `Expense ${x.id} must be whole pence > 0`);
+      return x;
+    });
+}
 
 export function calcPayRun(
   store: Store,
@@ -37,7 +59,10 @@ export function calcPayRun(
     const cis_pct = CIS_PCT[worker.cis_status];
     const cis = Math.floor((gross * cis_pct) / 100);
     const net = gross - cis;
-    for (const n of [gross, cis, net])
+    // v1.4: approved expenses ride in the same leg, after CIS (labour only) and outside the hash.
+    const expenses = approvedExpenses(store, wid, period);
+    const expensesPence = expenses.reduce((s, x) => s + x.amount_pence, 0);
+    for (const n of [gross, cis, net, expensesPence, net + expensesPence])
       if (!Number.isSafeInteger(n)) throw new CoreError('BAD_AMOUNT', 'Amount out of range');
     return {
       worker_id: wid,
@@ -49,15 +74,21 @@ export function calcPayRun(
       cis_pct,
       cis_pence: cis,
       net_pence: net,
-      usdc: penceToUsdc(net),
+      // Only present with expenses, so a week without them is byte-identical to v1.3.
+      ...(expenses.length
+        ? { expense_ids: expenses.map((x) => x.id), expenses_pence: expensesPence }
+        : {}),
+      usdc: penceToUsdc(net + expensesPence),
       reference: `${wid}-${period}`,
     };
   });
 
-  const totals = {
+  const expensesTotal = lines.reduce((s, l) => s + (l.expenses_pence ?? 0), 0);
+  const totals: PayRun['totals'] = {
     gross_pence: lines.reduce((s, l) => s + l.gross_pence, 0),
     cis_pence: lines.reduce((s, l) => s + l.cis_pence, 0),
     net_pence: lines.reduce((s, l) => s + l.net_pence, 0),
+    ...(expensesTotal ? { expenses_pence: expensesTotal } : {}),
   };
   const hash = timesheetHash(canonicalText(store, { period, lines, totals }));
   const refs = references(period, hash);

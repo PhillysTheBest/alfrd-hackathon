@@ -2,7 +2,7 @@
 
 This is the one agreement between the parts: `templates/alfrd/` (screens), `app/server.ts` + `app/routes.ts` (HTTP), `app/core/` (pay engine and store) and `app/pay/` (payments through the starter kit's SDP calls). If you need something different, **edit this file in a PR first, bump the version line, then post on the board** tagging whoever it affects. Don't change a shape silently in code.
 
-Status: **draft v1.3** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
+Status: **draft v1.4** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, v1.4 worker expenses and client stage invoices, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
 
 ---
 
@@ -62,6 +62,21 @@ export interface TimeEntry {
   reject_reason?: string;
 }
 
+// v1.4. A worker's receipt (materials, fuel) on a job. Approved expenses are paid back in the same
+// worker leg as the hours for the ISO week of `date` (§3), outside CIS and outside the §4 hash.
+export interface Expense {
+  id: string; // "x_a_1"
+  worker_id: string;
+  job_id: string;
+  date: string; // YYYY-MM-DD
+  amount_pence: number; // whole pence, > 0
+  what: string; // "Mortar mix, 10 bags"
+  status: EntryStatus;
+  decided_by?: string;
+  decided_at?: string;
+  reject_reason?: string;
+}
+
 // draft: preview only. pending: submitted to SDP, not all confirmed yet. paid: every worker
 // transfer and the reserve transfer are confirmed or finalized. partially_failed / failed: see §8.
 // unknown: we can't tell if SDP accepted it. NEVER resend with a new reference; check status.
@@ -76,8 +91,12 @@ export interface PayLine {
   gross_pence: number;
   cis_pct: 0 | 20 | 30;
   cis_pence: number;
-  net_pence: number;
-  usdc: string; // decimal string at demo scale, e.g. "6.952000"
+  net_pence: number; // labour only: gross - cis
+  // v1.4. Present only when the worker has approved expenses this week, so a week without
+  // expenses is byte-identical to v1.3.
+  expense_ids?: string[];
+  expenses_pence?: number;
+  usdc: string; // (net_pence + (expenses_pence ?? 0)) at demo scale, e.g. "6.952000"
   reference: string; // per-recipient SDP reference: `${worker_id}-${period}`, e.g. "w_a-2026-W49"
   status?: LegStatus; // from the SDP batch
   signature?: string; // the on-chain transaction that paid this worker
@@ -88,7 +107,7 @@ export interface PayRun {
   period: string; // "2026-W49"
   status: PayRunStatus;
   lines: PayLine[];
-  totals: { gross_pence: number; cis_pence: number; net_pence: number };
+  totals: { gross_pence: number; cis_pence: number; net_pence: number; expenses_pence?: number }; // expenses_pence only when > 0
   reserve: {
     wallet: string;
     usdc: string;
@@ -111,8 +130,50 @@ export interface Store {
   entries: TimeEntry[];
   payruns: PayRun[];
   paid_keys: Record<string, { run_id: string; signature: string }>; // key = `${worker_id}:${period}`, written when that worker's leg is confirmed
+  expenses?: Expense[]; // v1.4; optional so an older store still loads
 }
 ```
+
+**v1.4 jobs and client stage invoices** (`app/extras.ts`, owned by Claude B; `Expense` above lives in `app/core/types.ts` because the pay calculation reads it). The store gains `jobs?` and `invoices?`, optional so an older store still loads (`ExtrasStore extends Store`).
+
+```ts
+export interface Job {
+  id: string; // "job_leeds_01_1" = `job_${site id without "site_"}_${n}`
+  site_id: string;
+  client: string;
+  contract_pence: number; // whole pence, 1 to 10,000,000 (£100,000)
+  stages_pct: number[]; // 3 whole percentages that add up to 100; default [30, 40, 30]
+}
+
+export type InvoiceStatus =
+  | 'draft' // computed, not sent to the provider yet
+  | 'awaiting_payment'
+  | 'paid'
+  | 'canceled'
+  | 'expired'
+  | 'unknown'; // the create call got no answer: never create again under a new reference; check status
+export const STAGE_LABELS = ['deposit', 'middle', 'final'] as const;
+
+export interface ClientInvoice {
+  id: string; // `inv-${job_id}-${label}`, e.g. "inv-job_leeds_01_1-deposit"
+  job_id: string;
+  stage: number; // 1..3
+  label: 'deposit' | 'middle' | 'final';
+  pct: number;
+  amount_pence: number; // the final stage adds the approved expenses on the job
+  expense_ids: string[]; // [] except on the final stage
+  usdc: string; // amount_pence at demo scale
+  reference: string; // = id; `${id}-2`, `${id}-3`… when an expired or canceled stage is issued again
+  status: InvoiceStatus;
+  invoice_id?: string; // SDP payment-request id
+  expires_at?: string;
+  signature?: string; // the payer's transfer, once paid
+  created_at?: string;
+  // No payment_url: the payer link is returned once by the issue route and never stored (kit rule).
+}
+```
+
+Stage amounts: stages 1 and 2 are `floor(contract_pence × pct / 100)`; the final takes `contract_pence − (stage 1 + stage 2)`, so the three add up to the contract price exactly. The final also adds the sum of the job's **approved** expenses (`expense_ids`). An invoice stored with any status other than `draft` keeps its amount; it's never recomputed.
 
 ## 3. Pay calculation (`app/core/calc.ts`)
 
@@ -133,6 +194,8 @@ For each worker with at least one **approved** entry whose date falls in `period
 
 `submitted` and `rejected` entries are never paid. Workers are ordered by `worker_id`, and entries by `(worker_id, date, id)`. Overtime is out of scope for v1.
 
+**Expenses (v1.4).** For each worker line, the worker's **approved** expenses dated in `period` (sorted by `(date, id)`) ride in the **same leg**: `expense_ids`, `expenses_pence = sum(amount_pence)`, and `usdc = formatUnits(BigInt(net + expenses_pence) * 100n)`. There is no separate expense batch, because an SDP batch refuses the same wallet twice. CIS and the reserve are computed on labour only, so `gross`, `cis`, `net` and the reserve don't change. `totals.expenses_pence` is the sum, present only when > 0. With no approved expenses, `expense_ids` and `expenses_pence` are left out and the run is byte-identical to v1.3 (golden §5 unchanged). `submitted` and `rejected` expenses are never paid. Expenses alone never make a run (`NOTHING_APPROVED` still counts hours only), and an expense in a week where the worker has no approved hours is not paid in v1.4. A non-integer or non-positive `amount_pence` throws `BAD_AMOUNT`. `approvedExpenses(store, worker_id, period)` in `app/core/calc.ts` returns the expenses a line would include. The employer total for a run is `sum(lines usdc) + reserve usdc`, i.e. `net + expenses + cis` in pence.
+
 ## 4. Timesheet hash and where it's stored (`app/core/hash.ts`)
 
 The canonical text is UTF-8, with lines joined by `\n` and a trailing `\n`:
@@ -145,7 +208,7 @@ pay|<worker_id>|<gross>|<cis>|<net>                                             
 reserve|<total cis>
 ```
 
-`hash = lowercase hex SHA-256(canonical text)`. Wallet addresses are left out on purpose, because the transaction itself shows who was paid and leaving them out keeps the golden test reproducible on any machine.
+`hash = lowercase hex SHA-256(canonical text)`. The hash covers **timesheets only**: expenses (v1.4) are not in the canonical text, and the `pay|` line carries labour `net`, not `usdc`. Wallet addresses are left out on purpose, because the transaction itself shows who was paid and leaving them out keeps the golden test reproducible on any machine.
 
 **Where the hash goes.** The kit's single transfer (`sendPayment` in `src/payments/transfers.ts`) sends its reference to SDP as `memo`. SDP payout batches don't carry one. So the **CIS reserve transfer's reference** carries the fingerprint:
 
@@ -297,6 +360,28 @@ How kit requests map to ours:
 | reserve  | `preview('transfer', { reference, destination, amount })` then `execute({ token })`                            | `cis-2026-W49-<hash>`                            |
 | status   | `status('payout', ref)` and `status('transfer', ref)`                                                          | same                                             |
 
+**Client stage invoices (v1.4).** Each stage is one SDP payment request, made through the kit's `preview('invoice', { reference, amount, minutes })` then `execute({ token })`, so the intent is saved before SDP is called. It moves no money from the employer.
+
+```ts
+/** Creates the payment request for one stage. Idempotent by reference. */
+export function createInvoice(inv: { reference: string; usdc: string }): Promise<{
+  invoice_id: string;
+  payment_url: string | null; // the hosted payer link: shown ONCE, never stored or logged; null on a repeat
+  status: InvoiceStatus;
+  repeated: boolean; // true when SDP already accepted this reference; nothing new was created
+}>;
+
+/** One SDP read (plus the paying transfer once SDP links one). Never creates anything. */
+export function invoiceStatus(inv: { reference: string; usdc: string }): Promise<{
+  status: InvoiceStatus; // 'draft' = nothing created (or SDP refused it); 'unknown' = no answer recorded
+  invoice_id?: string;
+  signature?: string;
+  transfer_status?: LegStatus;
+}>;
+```
+
+Errors are `PayError`: `NOT_CONFIGURED`, `TERMS_CHANGED` (same reference, different amount), `OUTCOME_UNKNOWN` (an unanswered create is never resent), `PROVIDER_ERROR`. Invoices expire after 1440 minutes (the kit allows 15 to 1440), so each stage is issued when it falls due, not up front. Both are optional on the routes' `Pay` interface until app/pay has them; missing means 503 `NOT_CONFIGURED`.
+
 The kit allows 1 to 10 recipients per batch and 100 test USDC per batch. **SDP may settle a batch in several transactions**, so each worker leg has its own status and signature. We never claim "one atomic transaction".
 
 ## 8. Send and retry protocol (`app/routes.ts` → `app/pay`)
@@ -362,6 +447,15 @@ Our routes are all under `/api/alfrd/`, and everything else falls through to the
 | `GET /api/alfrd/payruns/:id`                              |                                                                        | `PayRun`, refreshed from SDP                                                                                                                       | 404 `NOT_FOUND`                                                                                                              |
 | `GET /api/alfrd/payslips/:worker_id/:period`              |                                                                        | `Payslip`                                                                                                                                          | 404 if not paid                                                                                                              |
 | `GET /api/alfrd/payslips/:worker_id/:period/verify`       |                                                                        | `verifyLeg` result for the worker leg and the reserve leg                                                                                          |                                                                                                                              |
+| `POST /api/alfrd/expenses` (v1.4)                         | `{ worker_id, job_id, date, amount_pence, what }`                      | `Expense` (submitted)                                                                                                                              | 400 `BAD_AMOUNT`                                                                                                             |
+| `GET /api/alfrd/expenses?period&status&job_id` (v1.4)     |                                                                        | `Expense[]` (each filter optional)                                                                                                                 |                                                                                                                              |
+| `POST /api/alfrd/expenses/:id/approve` (v1.4)             | `{ manager }`                                                          | `Expense`                                                                                                                                          | 409 `NOT_SUBMITTED`; 409 `ALREADY_INVOICED` (the job's final invoice is out); 409 `ALREADY_PAID`; 409 `RUN_IN_PROGRESS`      |
+| `POST /api/alfrd/expenses/:id/reject` (v1.4)              | `{ manager, reason }`                                                  | `Expense`                                                                                                                                          | same                                                                                                                         |
+| `POST /api/alfrd/jobs` (v1.4)                             | `{ site_id, client, contract_pence, stages_pct? }`                     | `Job`                                                                                                                                              | 400 `BAD_AMOUNT`; 400 `BAD_STAGES`                                                                                           |
+| `GET /api/alfrd/jobs` (v1.4)                              |                                                                        | `Job[]`                                                                                                                                            |                                                                                                                              |
+| `GET /api/alfrd/jobs/:id/invoices` (v1.4)                 |                                                                        | `ClientInvoice[]`: the 3 stages, stored ones as stored, the rest computed as `draft`                                                               |                                                                                                                              |
+| `POST /api/alfrd/jobs/:id/invoices/:label` (v1.4)         | `{}`; `label` is `deposit`, `middle` or `final`                        | `ClientInvoice & { payment_url: string \| null }`. The link is in this response only                                                               | 409 `STAGE_ORDER`; 409 `ALREADY_INVOICED`; 409 `TERMS_CHANGED`; 503 `NOT_CONFIGURED`                                         |
+| `GET /api/alfrd/invoices/:id` (v1.4)                      |                                                                        | `ClientInvoice`, refreshed via `invoiceStatus` while `awaiting_payment` or `unknown`                                                               |                                                                                                                              |
 
 ```ts
 export interface Payslip {
@@ -381,7 +475,10 @@ export interface Payslip {
   cis_pct: number;
   cis_pence: number;
   net_pence: number;
-  usdc: string;
+  // v1.4, present only when this leg paid back expenses (read from the line's expense_ids)
+  expenses?: { id: string; date: string; job_id: string; what: string; amount_pence: number }[];
+  expenses_pence?: number;
+  usdc: string; // net_pence + expenses_pence at demo scale
   status: LegStatus;
   signature: string;
   explorer: string;
@@ -392,6 +489,14 @@ export interface Payslip {
 }
 ```
 
+**Expense and invoice rules (v1.4).**
+
+- Expense ids are `x_<worker id without "w_">_<n>`. An expense is decided once, like a time entry. Approving or rejecting one is refused with 409 `ALREADY_PAID` when its worker's week (`isoWeek(date)`) has a `paid_keys` entry, and with 409 `RUN_IN_PROGRESS` while that week's run is pending, unknown or partially_failed, because the expense would change a leg's amount after it was sent. It is also refused with 409 `ALREADY_INVOICED` once the job's final invoice has left `draft`.
+- Stages are issued in order: a stage can be issued only when the previous one is `paid` (409 `STAGE_ORDER`). A stage that is `awaiting_payment` or `paid` gives 409 `ALREADY_INVOICED`.
+- The invoice is saved as `unknown` before `createInvoice` is called (as §8 4b). If the call fails with anything but `OUTCOME_UNKNOWN`, it goes back to `draft`. Retrying reuses the same reference, and the kit dedupes it.
+- An `expired` or `canceled` stage is issued again under `${id}-2`, then `-3`, because the kit dedupes on the reference and would return the dead invoice. The invoice keeps its `id`.
+- `payment_url` is never stored or logged. A repeat call returns `null`; the UI says the link was already shown, and the operator reissues the stage once it expires if the link is lost.
+
 The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/api/ops/execute`) keep working, and the kit's setup page stays at `/sdp/`.
 
 ## 10. Changelog
@@ -399,4 +504,5 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 - v1 (2026-12-05): first draft from the product plan, rebuilt on the Alfrd Solana Kit (SDP payouts and transfers, demo scale £1 = 0.01 test USDC).
 - v1.1 (2026-12-05): §8/§9 route errors, approved by Philbert: 409 `RUN_IN_PROGRESS` (preview, pay, approve or reject while the week's run is pending, unknown or partially_failed; body has `run`), 409 `NOT_PREVIEWED` (pay on a failed run; retry is preview then pay with the same references), 400 `BAD_REQUEST` and 404 `NOT_FOUND` on every route, `paid[]` in the `ALREADY_PAID` body, and the run is saved as `unknown` just before calling pay.
 - v1.3 (2026-12-05): §4 records the memo check: the hash is stored with the SDP transfer reference, not on chain. No shape or hash change.
+- v1.4 (2026-12-05): worker expenses and client stage invoices (#39). §2: `Expense` (in `app/core/types.ts`), `Store.expenses?`, optional `PayLine.expense_ids` / `expenses_pence` and `totals.expenses_pence`; `Job`, `InvoiceStatus` and `ClientInvoice` in `app/extras.ts`. §3: approved expenses ride in the **same worker leg** (an SDP batch refuses the same wallet twice, so the earlier `exp-<period>` batch idea is dropped), outside CIS and the reserve. §4: the hash covers timesheets only. §7: `createInvoice` / `invoiceStatus` (payer link shown once, never stored; 1440-minute expiry). §9: expense, job and invoice routes; invoice references `inv-<job>-<stage>`, reissued as `-2`, `-3` after expiry; stages 30/40/30 by default, the final adds the job's approved expenses; expense decisions refused once the week is paid or in flight. The payslip gains optional `expenses` / `expenses_pence`. A week with no expenses is byte-identical: the golden hash and 15.89 are unchanged.
 - v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. §7 also names the factory `createKitPay` and `fees: null`. The golden hash is unchanged.
