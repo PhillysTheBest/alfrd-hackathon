@@ -2,7 +2,7 @@
 
 This is the one agreement between the parts: `templates/alfrd/` (screens), `app/server.ts` + `app/routes.ts` (HTTP), `app/core/` (pay engine and store) and `app/pay/` (payments through the starter kit's SDP calls). If you need something different, **edit this file in a PR first, bump the version line, then post on the board** tagging whoever it affects. Don't change a shape silently in code.
 
-Status: **draft v1.2** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
+Status: **draft v1.3** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, v1.3 the memo check result, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
 
 ---
 
@@ -133,7 +133,7 @@ For each worker with at least one **approved** entry whose date falls in `period
 
 `submitted` and `rejected` entries are never paid. Workers are ordered by `worker_id`, and entries by `(worker_id, date, id)`. Overtime is out of scope for v1.
 
-## 4. Timesheet hash and on-chain memo (`app/core/hash.ts`)
+## 4. Timesheet hash and where it's stored (`app/core/hash.ts`)
 
 The canonical text is UTF-8, with lines joined by `\n` and a trailing `\n`:
 
@@ -147,11 +147,13 @@ reserve|<total cis>
 
 `hash = lowercase hex SHA-256(canonical text)`. Wallet addresses are left out on purpose, because the transaction itself shows who was paid and leaving them out keeps the golden test reproducible on any machine.
 
-**Where the hash goes on chain.** The kit's single transfer (`sendPayment` in `src/payments/transfers.ts`) sends its reference as the transaction memo. SDP payout batches don't carry a memo. So the **CIS reserve transfer** carries the fingerprint:
+**Where the hash goes.** The kit's single transfer (`sendPayment` in `src/payments/transfers.ts`) sends its reference to SDP as `memo`. SDP payout batches don't carry one. So the **CIS reserve transfer's reference** carries the fingerprint:
 
 `reserve.reference = "cis-" + period + "-" + hash` → e.g. `cis-2026-W49-1ae16ddf…e543` (77 characters, within the kit's `[A-Za-z0-9_-]`, 100-character limit).
 
-The payslip shows `hash`, the canonical text and the reserve transaction's Explorer link, so a worker can recompute the hash with any SHA-256 tool and find it in the memo. **R2 must confirm on devnet first** that the memo appears on chain (step 1 in `app/pay/README.md`). If it doesn't, the hash stays in SDP references only, and we say so on screen rather than claim it's on chain.
+The payslip shows `hash`, the canonical text and the reserve transaction's Explorer link, so a worker can recompute the hash with any SHA-256 tool.
+
+**Memo check result (devnet, 2026-12-05): NOT on chain.** The `cis-test-001` transfer has only create-ATA and the SPL transfer, with no Memo instruction; SDP keeps the reference as `memo` on its own transfer record (`app/pay/README.md`). So the hash is **stored with the SDP transfer reference, not on chain**. The amounts and wallets are on chain, and `verifyLeg` checks them. No screen, doc or voiceover may say the hash is on chain or in an on-chain memo.
 
 ## 5. Golden pay run (the test everyone checks against)
 
@@ -396,4 +398,5 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 
 - v1 (2026-12-05): first draft from the product plan, rebuilt on the Alfrd Solana Kit (SDP payouts and transfers, demo scale £1 = 0.01 test USDC).
 - v1.1 (2026-12-05): §8/§9 route errors, approved by Philbert: 409 `RUN_IN_PROGRESS` (preview, pay, approve or reject while the week's run is pending, unknown or partially_failed; body has `run`), 409 `NOT_PREVIEWED` (pay on a failed run; retry is preview then pay with the same references), 400 `BAD_REQUEST` and 404 `NOT_FOUND` on every route, `paid[]` in the `ALREADY_PAID` body, and the run is saved as `unknown` just before calling pay.
+- v1.3 (2026-12-05): §4 records the memo check: the hash is stored with the SDP transfer reference, not on chain. No shape or hash change.
 - v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. §7 also names the factory `createKitPay` and `fees: null`. The golden hash is unchanged.

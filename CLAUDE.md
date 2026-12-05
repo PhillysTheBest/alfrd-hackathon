@@ -2,7 +2,7 @@
 
 # alfrd (Claude Code notes)
 
-alfrd pays construction (CIS) subcontractors in devnet test USDC for hours a site manager has approved. The CIS tax reserve transfer carries a hash of the timesheets in its memo. Hackathon track: Money That Moves (Solana × Superteam UK). Built on the Alfrd Solana Kit.
+alfrd pays construction (CIS) subcontractors in devnet test USDC for hours a site manager has approved. The CIS tax reserve transfer's SDP reference carries a hash of the timesheets (stored by SDP, not on chain: memo check, CONTRACT §4). Hackathon track: Money That Moves (Solana × Superteam UK). Built on the Alfrd Solana Kit.
 
 Read first, in order: `coord/CONTEXT.md`, `coord/CONTRACT.md`, `docs/kit/AGENTS.md`, then the README in the folder you own (`app/core/`, `app/pay/`, `templates/alfrd/`, `demo/`).
 

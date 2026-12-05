@@ -15,13 +15,13 @@ Every agent reads this first, then [`CONTRACT.md`](CONTRACT.md), then its own fo
 
 ## Judging criteria (Solana) and what we're betting on
 
-| Criterion             | Our bet                                                                                                                       |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Real-world importance | UK CIS subcontractors are paid late (53-day average) on paper hours                                                           |
-| Quality of prototype  | One real pay run on devnet: preview, pay, pending, confirmed, Explorer, repeat refused, failure and retry                     |
-| Originality           | The payment proves which approved hours it pays for (a timesheet hash in the memo), and tax is set aside in the same approval |
-| Technical depth       | Checking for an existing transaction before any retry (CONTRACT §8)                                                           |
-| Commercial potential  | First customer: a sub-30-worker UK subcontracting firm. First constraint: GBP off-ramp and the CIS return.                    |
+| Criterion             | Our bet                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Real-world importance | UK CIS subcontractors are paid late (53-day average) on paper hours                                                                                    |
+| Quality of prototype  | One real pay run on devnet: preview, pay, pending, confirmed, Explorer, repeat refused, failure and retry                                              |
+| Originality           | The payment proves which approved hours it pays for (a timesheet hash with the SDP reference; not on chain), and tax is set aside in the same approval |
+| Technical depth       | Checking for an existing transaction before any retry (CONTRACT §8)                                                                                    |
+| Commercial potential  | First customer: a sub-30-worker UK subcontracting firm. First constraint: GBP off-ramp and the CIS return.                                             |
 
 ## What "slop" means here (from the brief), and our rule against it
 
