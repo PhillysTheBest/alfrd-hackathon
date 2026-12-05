@@ -16,7 +16,7 @@ const pay = createKitPay({ client, wallet, projectId, intents });
 
 | Call                       | Sends? | Notes                                                                                                                                                                                             |
 | -------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previewRun(run)`          | no     | Checks the balance against the legs still to send. A leg SDP already accepted comes back as `ACCEPTED_TOKEN`, and the reserve token is `''` when the week has no CIS.                             |
+| `previewRun(run)`          | no     | Checks the balance against the legs still to send. A leg with nothing to send (already accepted by SDP, or the reserve when the week has no CIS) gets the token `''` (CONTRACT §7).               |
 | `executeRun(run, tokens)`  | yes    | Payout first, then the reserve. Throws when nothing was accepted. Once the batch is accepted, a reserve problem is recorded on the run (`partially_failed` or `unknown`) instead of being thrown. |
 | `refreshRun(run)`          | no     | One SDP read per leg, no chain RPC. A leg is never reported confirmed without a signature. Core's `settleRun` then sets the run status and writes `paid_keys`.                                    |
 | `verifyLeg(sig, to, usdc)` | no     | Chain check through `inspectTransaction`. A transaction that isn't finalized yet comes back as `matchesExpected: false` with `not_finalized`.                                                     |

@@ -11,7 +11,7 @@ import { createIntentStore } from '../../examples/alfrd-kit/intents.ts';
 import { createOperations } from '../../examples/alfrd-kit/operations.ts';
 import { calcPayRun } from '../../app/core/calc.ts';
 import type { PayRun } from '../../app/core/types.ts';
-import { ACCEPTED_TOKEN, createKitPay, createPay, PayError } from '../../app/pay/index.ts';
+import { createKitPay, createPay, PayError } from '../../app/pay/index.ts';
 import { createAlfrdRoutes } from '../../app/routes.ts';
 import { ApiError, type Client, type Fetch } from '../../src/payments/client.ts';
 import { fake } from '../helpers/fake-sdp.ts';
@@ -250,7 +250,7 @@ test('a reserve error after the batch is accepted is recorded, and a retry sends
 
     t.sdp.state.failSend = null;
     const tokens = await t.pay.previewRun(run);
-    assert.equal(tokens.payoutToken, ACCEPTED_TOKEN, 'the accepted batch is not previewed again');
+    assert.equal(tokens.payoutToken, '', 'the accepted batch is not previewed again (CONTRACT §7)');
     assert.notEqual(tokens.reserveToken, '');
     const retried = await t.pay.executeRun(run, tokens);
     assert.equal(retried.status, 'pending');
@@ -568,21 +568,6 @@ test('an intent left "submitted" by a crash is treated as unknown and never rese
     );
     await rejectsWith(t.pay.refreshRun(run), 'OUTCOME_UNKNOWN');
     assert.equal(t.batches().length, 1);
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('the accepted-leg token never reaches the kit for a leg that was not accepted', async () => {
-  const t = await setup();
-  try {
-    const run = goldenRun();
-    await t.pay.previewRun(run);
-    await rejectsWith(
-      t.pay.executeRun(run, { payoutToken: ACCEPTED_TOKEN, reserveToken: ACCEPTED_TOKEN }),
-      'PROVIDER_ERROR',
-    );
-    assert.equal(t.sdp.posts.length, 0);
   } finally {
     await t.cleanup();
   }

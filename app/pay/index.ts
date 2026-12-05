@@ -42,10 +42,9 @@ export interface PayDeps {
 }
 
 /**
- * Same shape as Tokens in app/routes.ts. An empty reserve token means the week has no CIS.
- * ACCEPTED_TOKEN stands for a leg SDP already accepted, which executeRun never sends again.
+ * Same shape as Tokens in app/routes.ts. An empty token (CONTRACT v1.2 §7) means that leg has
+ * nothing to send: SDP already accepted it, or for the reserve, the week has no CIS.
  */
-export const ACCEPTED_TOKEN = 'already-accepted';
 export interface RunTokens {
   payoutToken: string;
   reserveToken: string;
@@ -172,8 +171,7 @@ export function createPay(deps: PayDeps) {
       };
     // Nothing was sent for a missing or expired approval, so the same references can be retried.
     const notSent = `The approval for ${reference} is missing or expired. Preview again; nothing was sent.`;
-    if (!token || token === ACCEPTED_TOKEN)
-      return { ok: false, code: 'PROVIDER_ERROR', message: notSent };
+    if (!token) return { ok: false, code: 'PROVIDER_ERROR', message: notSent };
     try {
       const view = obj(await operations.execute({ token })) as KitView;
       return { ok: true, view, repeated: view.repeated === true };
@@ -253,12 +251,8 @@ export function createPay(deps: PayDeps) {
       );
 
     return {
-      payoutToken: sendPayout ? await kitPreview('payout', payoutBody(run)) : ACCEPTED_TOKEN,
-      reserveToken: !needsReserve(run)
-        ? ''
-        : sendReserve
-          ? await kitPreview('transfer', reserveBody(run))
-          : ACCEPTED_TOKEN,
+      payoutToken: sendPayout ? await kitPreview('payout', payoutBody(run)) : '',
+      reserveToken: sendReserve ? await kitPreview('transfer', reserveBody(run)) : '',
       balance: formatUnits(have),
       // SDP estimates batch fees only once recipients are registered, which happens at execute.
       fees: null,
