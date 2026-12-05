@@ -5,6 +5,7 @@
 import { explorer } from '../src/solana/transactions.ts';
 import { formatUnits, units } from '../src/payments/values.ts';
 import type { LegStatus, PayErrorCode, PayRun } from './core/types.ts';
+import type { InvoiceStatus } from './extras.ts';
 import type { LegCheck, Pay, Tokens } from './routes.ts';
 
 export class MockPayError extends Error {
@@ -43,6 +44,8 @@ export interface MockPayOptions {
   failWorkers?: string[];
   /** Stands in for the chain check. Default: every leg matches. */
   verify?: (signature: string, destination: string, usdc: string) => Promise<LegCheck>;
+  /** What invoiceStatus reports for an issued client invoice. Default: paid. */
+  invoice?: InvoiceStatus;
 }
 
 export interface MockPay extends Pay {
@@ -51,6 +54,7 @@ export interface MockPay extends Pay {
     execute: Tokens[];
     refresh: number;
     verify: { signature: string; destination: string; usdc: string }[];
+    invoices: string[]; // references passed to createInvoice
   };
 }
 
@@ -59,7 +63,13 @@ const mockSignature = (leg: number) => '1'.repeat(63) + SIG_TAIL[leg % SIG_TAIL.
 
 export function createMockPay(options: MockPayOptions = {}): MockPay {
   const outcomes = [...(options.execute ?? [])];
-  const calls: MockPay['calls'] = { preview: 0, execute: [], refresh: 0, verify: [] };
+  const calls: MockPay['calls'] = {
+    preview: 0,
+    execute: [],
+    refresh: 0,
+    verify: [],
+    invoices: [],
+  };
   // OUTCOME_UNKNOWN means the provider accepted the batch but the answer was lost.
   const lostAnswers = new Set<string>();
   // Batches the provider accepted, and CIS reserves it refused (RESERVE_FAILED), by reference.
@@ -147,6 +157,19 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
       calls.verify.push({ signature, destination, usdc });
       if (options.verify) return options.verify(signature, destination, usdc);
       return { matchesExpected: true, rejections: [], explorer: explorer(signature) };
+    },
+    async createInvoice(invoice) {
+      calls.invoices.push(invoice.reference);
+      return {
+        invoice_id: `MOCK-${invoice.reference}`,
+        status: 'awaiting_payment',
+        expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+        payment_url: `https://platform-devnet.solana.com/pay/MOCK-${invoice.reference}`,
+      };
+    },
+    async invoiceStatus(invoice) {
+      const status = options.invoice ?? 'paid';
+      return status === 'paid' ? { status, signature: mockSignature(invoice.stage) } : { status };
     },
   };
 }

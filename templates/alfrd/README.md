@@ -42,7 +42,7 @@ The layout is phone-first, because workers and site managers use it on site.
 
 The mock starts on the golden week (CONTRACT §5) with `e_a_5`, `e_b_4` and `e_b_5` still submitted. Approve `e_a_5` and `e_b_5` and reject `e_b_4` ("not on site") and the preview matches §5 exactly: hash `1ae16ddf…e543`, 6.952 + 7.200 + 1.738 = **15.89** test USDC. Mock signatures start with `MOCK` and are never shown as Explorer links. **Reset mock data** in the footer starts again.
 
-Add `&scenario=` to force each state in CONTRACT §8: `fail` (failed, then Retry previews again under the same run id), `unknown` (no retry, Check status), `partial` (w_b fails, partially_failed), `insufficient` (402 at preview).
+Add `&scenario=` to force each state in CONTRACT §8: `fail` (failed, then Retry previews again under the same run id), `unknown` (no retry, Check status), `partial` (w_b fails, partially_failed), `reserve` (the CIS reserve fails once, then **Retry CIS reserve**, CONTRACT v1.2 §8 0r), `insufficient` (402 at preview).
 
 | File           | What                                                                      |
 | -------------- | ------------------------------------------------------------------------- |
