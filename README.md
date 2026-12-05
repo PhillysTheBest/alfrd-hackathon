@@ -4,14 +4,14 @@
 
 ### Proof on devnet
 
-|                                                        |                                                                                                |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Pay run, week 2026-W49: Worker A                       | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
-| Pay run, week 2026-W49: Worker B                       | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
-| CIS tax reserve (reference carries the timesheet hash) | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
-| Repeat attempt (refused, no second transaction)        | Shown in the video at `TODO mm:ss`                                                             |
-| Failed run then safe retry                             | `TODO: paste retry signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet) |
-| Demo video (2 min)                                     | `TODO: link`                                                                                   |
+|                                                                        |                                                                                                |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Pay run, week 2026-W49: Worker A                                       | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
+| Pay run, week 2026-W49: Worker B                                       | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
+| CIS tax reserve (timesheet hash stored with the SDP payment reference) | `TODO: paste signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet)       |
+| Repeat attempt (refused, no second transaction)                        | Shown in the video at `TODO mm:ss`                                                             |
+| Failed run then safe retry                                             | `TODO: paste retry signature` · [Explorer](https://explorer.solana.com/tx/TODO?cluster=devnet) |
+| Demo video (2 min)                                                     | `TODO: link`                                                                                   |
 
 Paste each signature here once it's confirmed. Judges look these up.
 
@@ -59,12 +59,12 @@ time in/out)                                                    link to the tran
 1. **Clock in.** The worker opens alfrd on their phone and logs the day: site, task, time in and time out.
 2. **Approve.** The site manager sees the day's entries and approves or rejects each one with one tap. This is the only human checkpoint. Nothing moves money until a person with authority has said "yes, these hours happened".
 3. **Calculate.** At the end of the week the engine adds up the approved hours, applies each worker's rate, and takes off Construction Industry Scheme (CIS) tax at the worker's rate: 0% (gross status), 20% (registered) or 30% (unregistered).
-4. **Pay and prove.** One approval sends a payout batch of devnet test USDC, paying every worker their net amount. A second transfer sends the CIS deductions to a tax reserve wallet. Its SDP reference carries a fingerprint (hash) of the approved timesheets. Each worker gets a payslip linking to their payment on Solana Explorer, plus a **Verify** button that checks the chain for the right recipient and amount.
+4. **Pay and prove.** One approval sends a payout batch of devnet test USDC, paying every worker their net amount. A second transfer sends the CIS deductions to a tax reserve wallet. A fingerprint of the approved timesheets is kept with it: the hash stored with the SDP payment reference, not on chain. Each worker gets a payslip linking to their payment on Solana Explorer, plus a **Verify** button that checks the chain for the right recipient and amount.
 
 ### Why it's worth building
 
 - **Paid in seconds, not 53 days.** Once hours are approved, pay is automatic.
-- **Evidence by construction.** The payslip carries a hash of the exact timesheets it pays for, and the same hash is the reserve transfer's SDP reference. Anyone can recompute it from the payslip's canonical text. The amounts and wallets are on chain, and **Verify** checks them. The hash itself is not on chain: the devnet memo check found that SDP keeps the reference on its own record, with no Memo instruction.
+- **Evidence by construction.** The payslip carries a hash of the exact timesheets it pays for, with the hash stored with the SDP payment reference of the reserve transfer. Anyone can recompute it from the payslip's canonical text. The amounts and wallets are on chain, and **Verify** checks them. The hash itself is not on chain: the devnet memo check found that SDP keeps the reference on its own record, with no Memo instruction.
 - **Can't pay twice.** Each worker-week has a unique key. If it's already been paid, alfrd refuses and shows the original transaction.
 - **Tax handled at the source.** CIS is deducted and set aside in the same approval, as its own transfer, so the money for HMRC is never mixed into working capital.
 - **Honest failure.** If the employer wallet is short, the run is refused before anything is sent. If something fails partway, each worker's payment and the reserve show their own status, and a retry reuses the same references, so it can't pay twice.
@@ -91,7 +91,7 @@ A judge may ask: _"Can you legally pay workers in crypto?"_ UK employees general
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Real-world importance        | A named payer (subcontracting firm) and recipient (CIS bricklayer), with the late-pay and paper-timesheet data above                                                                                                                                                                                                    |
 | Quality of prototype         | One pay run end to end on devnet: review the preview, pay, see it confirmed, open it in Explorer. Show the pending state and a failed run with retry.                                                                                                                                                                   |
-| Originality                  | Pay is tied to approved hours. The payslip and the reserve transfer's reference carry a hash of the exact timesheets, so a worker can check that _this payment is for these days_. CIS is set aside in the same approval, not in a separate monthly task.                                                               |
+| Originality                  | Pay is tied to approved hours. The payslip carries a hash of the exact timesheets, with the hash stored with the SDP payment reference, so a worker can check that _this payment is for these days_. CIS is set aside in the same approval, not in a separate monthly task.                                             |
 | Technical and research depth | Solana settles a multi-recipient payout in seconds, with a public, timestamped record of who was paid what. The engineering decision we walk through: **a week's payment references never change, so a retry is the same request, not a new payment**. If the outcome is unknown, we check its status and never resend. |
 | Commercial potential         | First customer and first constraint, above                                                                                                                                                                                                                                                                              |
 
@@ -185,7 +185,7 @@ The exact steps are in each folder's README.
 - [ ] The pay run preview shows gross, CIS and net per worker, with totals, before anything is sent.
 - [ ] "Approve and pay" sends one SDP payout batch (2 workers) and one reserve transfer whose SDP reference is `cis-2026-W49-<hash>`, at demo scale: 6.952000, 7.200000 and 1.738000 test USDC.
 - [ ] The payslip shows the hours per day, rate, gross, CIS and net, plus an Explorer link for the worker's payment. **Verify** reports `matchesExpected: true` from the chain.
-- [ ] The hash on the payslip equals the hash in the reserve transfer's SDP reference, and nothing on screen claims it's on chain.
+- [ ] The hash on the payslip equals the hash stored with the SDP payment reference of the reserve transfer, and nothing on screen claims it's on chain.
 - [ ] Paying W49 again is refused, and the original links are shown. The SDP wallet shows no second payment.
 - [ ] While SDP settles, the screen says **Pending** per worker, and the Pay button is gone. If the outcome is unknown, the screen says so and offers only **Check status**.
 - [ ] _(Should)_ With an unfunded employer wallet, the run is refused with `INSUFFICIENT_FUNDS` before anything is sent. After funding, a retry with the same references pays once.

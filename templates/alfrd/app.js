@@ -965,7 +965,7 @@ async function payslipView([workerId, period]) {
       el(
         'p',
         { class: 'aside' },
-        'The hash is stored with the SDP transfer reference, not in the on-chain memo. The transaction shows who was paid and how much.',
+        'Timesheet hash stored with the SDP payment reference, not on chain. The transaction shows who was paid and how much.',
       ),
     ),
   );

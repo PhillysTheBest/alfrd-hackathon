@@ -37,7 +37,7 @@ Total: 15 + 15 + 15 + 20 + 20 + 20 + 15 = 120 seconds.
 
 **Don't say on camera:**
 
-- "The hash is on chain" or "in the memo". The devnet memo check (board, 14:00) found no Memo instruction on chain, so the hash is stored with the SDP transfer reference (`demo/MOCKS.md`). Say "fingerprint" and point at the payslip, not at Explorer.
+- "The hash is on chain" or "in the memo". The devnet memo check (board, 14:00) found no Memo instruction on chain, so say "hash stored with the SDP payment reference" (`demo/MOCKS.md`). Say "fingerprint" and point at the payslip, not at Explorer.
 - "Finalized" unless the payslip says Finalized. Verify reads at `finalized` commitment, so wait about 15 seconds after Confirmed, or it honestly shows "not finalized yet".
 - "Atomic" or "one transaction". The reserve is a separate transfer, and SDP may settle a batch in several transactions.
 - "Subcontractors wait 53 days". The Menzies figure is for construction and property firms. The subcontractor figure is "79% almost always paid late" (Payapps).
@@ -50,7 +50,7 @@ Each answer is short enough to say in 15 seconds. Use the follow-up only if they
 
 - **"Can you pay wages in crypto?"** "We don't pay wages. CIS subcontractors are self-employed and invoice for services, and the stablecoin converts to pounds. We'd confirm that with the first customer's accountant before real money moves." _Follow-up:_ this is our reading, not legal advice.
 - **"Why Solana?"** "One approval pays every worker, plus the tax reserve, in seconds for a fraction of a penny. And each payment is a public transaction the worker can check without trusting us. Today they wait weeks."
-- **"Where's the proof of which hours were paid?"** "The payslip shows a SHA-256 hash of the exact approved days, plus the text it's computed from, so anyone can recompute it. That hash is the reference on the tax reserve payment. We tested whether SDP writes that reference on chain as a memo. It doesn't, so we don't claim it's on chain. The amounts and wallets are on chain, and Verify checks them."
+- **"Where's the proof of which hours were paid?"** "The payslip shows a SHA-256 hash of the exact approved days, plus the text it's computed from, so anyone can recompute it. It's the hash stored with the SDP payment reference for the tax reserve. We tested whether SDP writes that reference on chain as a memo. It doesn't, so we don't claim it's on chain. The amounts and wallets are on chain, and Verify checks them."
 - **"What stops a double payment?"** "Each week's payments have fixed references. The kit writes the intent before calling the provider, refuses a reused reference with different amounts, and returns the original result for a repeat. If we can't tell whether a payment went through, the only button is Check status."
 - **"Is it atomic?"** "No, and we don't claim it. A batch can settle in several transactions and the reserve is separate, so each worker has their own status. We only say final when the network says finalized."
 - **"What if the manager approved the wrong hours?"** "A paid week is closed: changed hours give TERMS_CHANGED and nothing is sent. A correction goes in as a new entry the next week, so what was paid never changes."

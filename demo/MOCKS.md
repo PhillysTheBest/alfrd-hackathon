@@ -25,6 +25,6 @@ The failure-and-retry beat in the video (W50, wallet short, fund it, retry) must
 
 ## Not mocked, but say it honestly
 
-- **The timesheet hash isn't in an on-chain memo.** The devnet memo check (board, 2026-12-05 14:00) found that SDP keeps the reference as `memo` on its own transfer record, with no Memo instruction on chain. So the claim is "timesheet hash stored with the SDP transfer reference", not "in the memo on chain".
+- **The timesheet hash isn't in an on-chain memo.** The devnet memo check (board, 2026-12-05 14:00) found that SDP keeps the reference as `memo` on its own transfer record, with no Memo instruction on chain. So the claim is "timesheet hash stored with the SDP payment reference", not "in the memo on chain".
 - **It isn't atomic.** The reserve is a separate transfer, and SDP may settle a batch in several transactions. Each worker's leg has its own status (CONTRACT §7).
 - **Confirmed isn't final.** Only `finalized` is irreversible, and the payslip never upgrades "Confirmed" to "Finalized".

@@ -26,7 +26,7 @@ The criteria below come from `coord/CONTEXT.md`. Check them against the handbook
 ## Three answers to have word-perfect
 
 - **Not wages:** CIS subcontractors invoice for services. (Our reading, not legal advice.)
-- **Not on chain:** the hash is with the SDP reference. The amounts and wallets are on chain, and Verify checks them.
+- **Not on chain:** timesheet hash stored with the SDP payment reference. The amounts and wallets are on chain, and Verify checks them.
 - **Not atomic:** each worker has their own status, and only finalized is final.
 
 The full Q&A is in `demo/README.md`.

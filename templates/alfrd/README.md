@@ -52,6 +52,6 @@ Add `&scenario=` to force each state in CONTRACT §8: `fail` (failed, then Retry
 | `mock-data.js` | Golden seed: workers, sites, entries (flat JS; the server serves no JSON) |
 | `styles.css`   | Phone-first styles on top of `../shared/base.css`                         |
 
-The timesheet hash is shown as stored with the SDP transfer reference, **not** on chain (memo check on devnet, board 14:00).
+The payslip says "Timesheet hash stored with the SDP payment reference", **not** on chain (memo check on devnet, board 14:00).
 
 Contract v1.1 handling: `ALREADY_PAID` shows the body's `paid[]` links; `RUN_IN_PROGRESS` from preview opens the body's `run`; Retry on a failed run is preview again (same run id), then pay.
