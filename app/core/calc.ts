@@ -11,6 +11,23 @@ export function penceToUsdc(pence: number): string {
   return formatUnits(BigInt(pence) * 100n);
 }
 
+/**
+ * The kit refuses more than 100 test USDC in one payout batch (src/payments/payouts.ts) and in one
+ * transfer or invoice (`demoAmount`, src/payments/values.ts; both use `DEMO_MAX`). At demo scale
+ * that is 1,000,000 pence (£10,000). Checked here so the routes answer a coded 400, not a 500.
+ */
+export const DEMO_MAX_PENCE = 1_000_000;
+
+export function assertDemoCap(pence: number, what: string): void {
+  if (pence > DEMO_MAX_PENCE) {
+    const pounds = `£${(pence - (pence % 100)) / 100}.${String(pence % 100).padStart(2, '0')}`;
+    throw new CoreError(
+      'BAD_AMOUNT',
+      `${what} is ${pounds}. The kit allows at most 100 test USDC (£10,000.00 at demo scale).`,
+    );
+  }
+}
+
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -90,6 +107,12 @@ export function calcPayRun(
     net_pence: lines.reduce((s, l) => s + l.net_pence, 0),
     ...(expensesTotal ? { expenses_pence: expensesTotal } : {}),
   };
+  // One SDP batch carries every worker leg (net + expenses); the reserve is its own transfer.
+  assertDemoCap(
+    lines.reduce((s, l) => s + l.net_pence + (l.expenses_pence ?? 0), 0),
+    `The pay run for ${period} (net pay and expenses)`,
+  );
+  assertDemoCap(totals.cis_pence, `The CIS reserve for ${period}`);
   const hash = timesheetHash(canonicalText(store, { period, lines, totals }));
   const refs = references(period, hash);
   for (const l of lines) l.reference = refs.worker(l.worker_id);

@@ -3,7 +3,7 @@
 // in the worker's leg for isoWeek(date), outside CIS and the §4 hash. Jobs and invoices live here.
 // Kit rules (nkemkaakah, 14:39): a payer link is shown once at creation and never stored; an
 // invoice expires within 15-1440 minutes, so each stage is issued when it falls due.
-import { penceToUsdc } from './core/calc.ts';
+import { assertDemoCap, penceToUsdc } from './core/calc.ts';
 import { CoreError, isoWeek } from './core/time.ts';
 import type { Expense, Store } from './core/types.ts';
 
@@ -127,13 +127,21 @@ export function createJob(store: ExtrasStore, input: NewJob): Job {
     stages.reduce((a: number, p: number) => a + p, 0) !== 100
   )
     throw new CoreError('BAD_STAGES', 'stages_pct must be 3 whole percentages that add up to 100');
+  const contract = wholePence(input.contract_pence, 'contract_pence');
+  // Each stage is one kit invoice, capped at 100 test USDC. Same split as jobInvoices.
+  let billed = 0;
+  (stages as number[]).forEach((pct, i) => {
+    const stage = i === stages.length - 1 ? contract - billed : Math.floor((contract * pct) / 100);
+    billed += stage;
+    assertDemoCap(stage, `The ${STAGE_LABELS[i]} stage`);
+  });
   const jobs = (store.jobs ??= []);
   const id = `job_${input.site_id.replace(/^site_/, '')}_${jobs.length + 1}`;
   const job: Job = {
     id,
     site_id: input.site_id,
     client: input.client,
-    contract_pence: wholePence(input.contract_pence, 'contract_pence'),
+    contract_pence: contract,
     stages_pct: stages as number[],
   };
   jobs.push(job);
@@ -197,6 +205,8 @@ export function issuable(store: ExtrasStore, jobId: string, label: string): Clie
       `Bill the ${all[i - 1]!.label} first and wait until it's paid.`,
     );
   const inv = all[i]!;
+  // The final adds the job's approved expenses, which can take it over the kit's cap.
+  if (inv.status === 'draft') assertDemoCap(inv.amount_pence, `The ${label} invoice`);
   if (inv.status === 'draft' || inv.status === 'unknown') return inv;
   if (inv.status === 'expired' || inv.status === 'canceled') {
     // The kit dedupes on the reference, so reissuing under the old one would return the dead invoice.

@@ -548,6 +548,20 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal((await api('POST', 'payruns/preview', { period: '2026-49' })).status, 400);
   });
 
+  // Audit fix 5: over the kit's 100 test USDC batch cap, preview used to be an opaque 500.
+  test('a week over 100 test USDC is 400 BAD_AMOUNT and nothing is previewed', async () => {
+    const store = mem.saved();
+    store.workers[1]!.rate_pence = 300_000; // £3,000 a day × 4 days = £12,000
+    mem.save(store);
+    await decideGolden();
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'BAD_AMOUNT');
+    assert.match(res.body.error.message, /100 test USDC/);
+    assert.equal(pay.calls.preview, 0);
+    assert.deepEqual(mem.saved().payruns, []);
+  });
+
   test('unknown runs, payslips and paths are 404', async () => {
     assert.equal((await api('GET', 'payruns/run_nope')).status, 404);
     assert.equal((await api('GET', `payslips/w_a/${W49}`)).status, 404);
@@ -1039,6 +1053,39 @@ describe('expenses and client invoices (issue #39)', () => {
     );
     assert.equal((await api('POST', 'jobs', { ...job, stages_pct: [50, 50, 10] })).status, 400);
     assert.equal((await api('POST', 'jobs', { ...job, site_id: 'site_nope' })).status, 404);
+  });
+
+  // Audit fix 5: the kit refuses an invoice over 100 test USDC (demoAmount in src/payments/values.ts).
+  test('a job whose stage is over 100 test USDC is refused, and exactly 100 is allowed', async () => {
+    const over = await api('POST', 'jobs', { ...job, contract_pence: 4_000_000 }); // middle £16,000
+    assert.equal(over.status, 400);
+    assert.equal(over.body.error.code, 'BAD_AMOUNT');
+    assert.match(over.body.error.message, /100 test USDC/);
+    assert.equal(((mem.saved() as ExtrasStore).jobs ?? []).length, 0);
+    const edge = await api('POST', 'jobs', {
+      ...job,
+      contract_pence: 2_500_000,
+      stages_pct: [40, 40, 20],
+    });
+    assert.equal(edge.status, 200, JSON.stringify(edge.body));
+  });
+
+  test('a final stage pushed over 100 test USDC by expenses is 400 and nothing is created', async () => {
+    const jobId = await newJob(); // final labour 300,001 p
+    for (const label of ['deposit', 'middle']) {
+      const inv = await api('POST', `jobs/${jobId}/invoices/${label}`, {});
+      await api('GET', `invoices/${inv.body.id}`); // MOCK: paid
+    }
+    const x = await addExpense(jobId, '2026-12-08', 700_000); // final = 1,000,001 p
+    assert.equal((await api('POST', `expenses/${x}/approve`, { manager: 'M' })).status, 200);
+    const res = await api('POST', `jobs/${jobId}/invoices/final`, {});
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'BAD_AMOUNT');
+    assert.equal(pay.calls.invoices.length, 2);
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.some((i) => i.id === `inv-${jobId}-final`),
+      false,
+    );
   });
 
   test('stages are 30/40/30 to the penny, and the final bills approved expenses', async () => {
