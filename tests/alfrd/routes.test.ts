@@ -5,7 +5,12 @@ import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PayRun, Store, TimeEntry } from '../../app/core/types.ts';
-import { createMockPay, type MockPay, type MockPayOptions } from '../../app/mock-pay.ts';
+import {
+  createMockPay,
+  MockPayError,
+  type MockPay,
+  type MockPayOptions,
+} from '../../app/mock-pay.ts';
 import { createAlfrdRoutes, type StoreIO } from '../../app/routes.ts';
 
 const W49 = '2026-W49';
@@ -425,5 +430,81 @@ describe('pay runs (CONTRACT §8)', () => {
     const res = await api('GET', 'nope');
     assert.equal(res.status, 404);
     assert.equal(res.body.error.code, 'NOT_FOUND');
+  });
+});
+
+describe('payslip verify (CONTRACT §9)', () => {
+  test('checks the worker leg and the reserve leg against what the run paid', async () => {
+    await decideGolden();
+    const sent = await previewAndPay();
+    const paid = (await api('GET', `payruns/${sent.id}`)).body as PayRun;
+    const res = await api('GET', `payslips/w_a/${W49}/verify`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(pay.calls.verify, [
+      {
+        signature: paid.lines[0]!.signature,
+        destination: 'So11111111111111111111111111111111111111112',
+        usdc: '6.952000',
+      },
+      { signature: paid.reserve.signature, destination: RESERVE, usdc: '1.738000' },
+    ]);
+    assert.deepEqual(res.body.worker, {
+      matchesExpected: true,
+      rejections: [],
+      explorer: `https://explorer.solana.com/tx/${paid.lines[0]!.signature}?cluster=devnet`,
+    });
+    assert.equal(res.body.reserve.matchesExpected, true);
+  });
+
+  test('a mismatch from the chain check is passed through, not hidden', async () => {
+    setup({
+      verify: async (signature) => ({
+        matchesExpected: false,
+        rejections: [{ code: 'wrong_amount', reason: 'Amount does not match' }],
+        explorer: `https://explorer.solana.com/tx/${signature}?cluster=devnet`,
+      }),
+    });
+    await decideGolden();
+    const sent = await previewAndPay();
+    await api('GET', `payruns/${sent.id}`);
+    const res = await api('GET', `payslips/w_b/${W49}/verify`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.worker.matchesExpected, false);
+    assert.equal(res.body.worker.rejections[0].code, 'wrong_amount');
+    assert.equal(pay.calls.verify[0]!.usdc, '7.200000');
+  });
+
+  test('a week with no CIS has no reserve leg to check', async () => {
+    for (const id of ['e_b_1', 'e_b_2', 'e_b_3', 'e_b_5'])
+      await api('POST', `entries/${id}/approve`, { manager: 'Site Manager' });
+    const sent = await previewAndPay();
+    await api('GET', `payruns/${sent.id}`);
+    const res = await api('GET', `payslips/w_b/${W49}/verify`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.worker.matchesExpected, true);
+    assert.equal(res.body.reserve, null);
+    assert.equal(pay.calls.verify.length, 1);
+  });
+
+  test('unpaid or unknown workers are 404 and nothing is checked', async () => {
+    assert.equal((await api('GET', `payslips/w_a/${W49}/verify`)).body.error.code, 'NOT_PAID');
+    assert.equal((await api('GET', `payslips/w_zz/${W49}/verify`)).status, 404);
+    assert.equal((await api('GET', 'payslips/w_a/2026-49/verify')).status, 400);
+    await decideGolden();
+    await previewAndPay(); // pending, not settled yet
+    assert.equal((await api('GET', `payslips/w_a/${W49}/verify`)).status, 404);
+    assert.equal(pay.calls.verify.length, 0);
+  });
+
+  test('a chain check that is not set up answers NOT_CONFIGURED', async () => {
+    setup({
+      verify: () => Promise.reject(new MockPayError('NOT_CONFIGURED', 'MOCK: no RPC')),
+    });
+    await decideGolden();
+    const sent = await previewAndPay();
+    await api('GET', `payruns/${sent.id}`);
+    const res = await api('GET', `payslips/w_a/${W49}/verify`);
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error.code, 'NOT_CONFIGURED');
   });
 });
