@@ -23,6 +23,7 @@
     "inspect": "node --env-file-if-exists=.env tools/cli/inspect.ts",
     "alfrd": "node --env-file-if-exists=.env app/server.ts",
     "alfrd:seed": "node --env-file-if-exists=.env app/seed.ts",
+    "alfrd:live-check": "node --env-file-if-exists=.env app/pay/live-check.ts",
     "test": "node --test \"tests/**/*.test.ts\"",
     "test:coverage": "node --test --experimental-test-coverage \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
