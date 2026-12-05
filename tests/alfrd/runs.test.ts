@@ -84,3 +84,20 @@ test('attention lists submitted entries and unknown runs', () => {
   );
   assert.equal(a.unknown.length, 1);
 });
+
+test('settleRun: a week with no CIS is paid without a reserve leg', () => {
+  const store = goldenStore();
+  // Only w_b (gross, 0% CIS) approved: cis_pence is 0 and app/pay sends no reserve transfer.
+  for (const e of store.entries) if (e.worker_id === 'w_a') e.status = 'submitted';
+  const run = pending(store);
+  assert.equal(run.totals.cis_pence, 0);
+  Object.assign(run.lines[0]!, { status: 'processing' });
+  assert.equal(settleRun(store, run, now).status, 'pending');
+  Object.assign(run.lines[0]!, { status: 'confirmed', signature: SIG });
+  assert.equal(run.reserve.status, undefined);
+  assert.equal(settleRun(store, run, now).status, 'paid');
+  assert.equal(run.paid_at, now.toISOString());
+  assert.deepEqual(alreadyPaid(store, '2026-W49', ['w_b']), [
+    { worker_id: 'w_b', run_id: run.id, signature: SIG },
+  ]);
+});
