@@ -877,6 +877,74 @@ describe('expenses and client invoices (issue #39)', () => {
     assert.ok(!a1!.expense_ids!.includes(pending));
   });
 
+  // Audit fix 1: expenses are outside the hash, so the hash alone can't tell pay that one changed.
+  test('an expense approved between preview and pay is TERMS_CHANGED, and nothing is sent', async () => {
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    await decideGolden();
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.run.totals.expenses_pence, undefined);
+    assert.equal((await api('POST', `expenses/${id}/approve`, { manager: 'M' })).status, 200);
+    const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+      tokens: preview.body.tokens,
+    });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.execute.length, 0);
+    assert.equal(mem.saved().payruns[0]!.status, 'draft');
+    // Preview again picks the expense up, and that run pays it.
+    const again = await api('POST', 'payruns/preview', { period: W49 });
+    assert.deepEqual(again.body.run.lines[0].expense_ids, [id]);
+    const sent = await api('POST', `payruns/${again.body.run.id}/pay`, {
+      tokens: again.body.tokens,
+    });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.deepEqual(pay.calls.execute.length, 1);
+  });
+
+  test('an expense rejected between preview and pay is TERMS_CHANGED too', async () => {
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    await decideGolden();
+    assert.equal((await api('POST', `expenses/${id}/approve`, { manager: 'M' })).status, 200);
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.body.run.totals.expenses_pence, 4250);
+    // A decided expense can't be decided again, so change the store directly.
+    const store = mem.saved();
+    store.expenses!.find((x) => x.id === id)!.status = 'rejected';
+    mem.save(store);
+    const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+      tokens: preview.body.tokens,
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.execute.length, 0);
+  });
+
+  test('0r: an expense approved after the batch was accepted never alters the stored run', async () => {
+    setup({ execute: ['RESERVE_FAILED'] });
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal(sent.status, 'partially_failed');
+    await api('GET', `payruns/${sent.id}`); // workers settle, the reserve stays failed
+    // The route refuses the decision while the run is partially_failed.
+    const refused = await api('POST', `expenses/${id}/approve`, { manager: 'M' });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error.code, 'RUN_IN_PROGRESS');
+    // Even if the store is changed behind the routes' back, the reserve retry refuses to go on.
+    const store = mem.saved();
+    store.expenses!.find((x) => x.id === id)!.status = 'approved';
+    mem.save(store);
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'TERMS_CHANGED');
+    assert.equal(pay.calls.preview, 1);
+    assert.equal(mem.saved().payruns[0]!.lines[0]!.expense_ids, undefined);
+  });
+
   test('bad expenses and jobs are refused', async () => {
     const jobId = await newJob();
     const base = { worker_id: 'w_a', job_id: jobId, date: '2026-12-02', what: 'Fuel' };

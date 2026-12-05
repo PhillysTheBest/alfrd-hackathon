@@ -198,6 +198,19 @@ function reserveRetry(run: PayRun): boolean {
   );
 }
 
+/**
+ * Whether the store still gives the amounts a stored run was previewed (or sent) with. The hash
+ * covers hours only, so expenses (v1.4, outside the hash) are compared line by line as well.
+ */
+function sameTerms(run: PayRun, calc: Omit<PayRun, 'id' | 'status' | 'created_at'>): boolean {
+  const terms = (r: Pick<PayRun, 'lines' | 'totals'>) =>
+    JSON.stringify([
+      r.lines.map((l) => [l.worker_id, l.usdc, l.expense_ids ?? []]),
+      r.totals.expenses_pence ?? 0,
+    ]);
+  return calc.hash === run.hash && terms(calc) === terms(run);
+}
+
 function withStatus(run: PayRun, status: PayRunStatus): PayRun {
   const { error: _drop, ...rest } = run;
   return { ...rest, status };
@@ -309,11 +322,11 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const running = inFlight(store, week);
       if (running && reserveRetry(running)) {
         // 0r: no recalculation. The stored run keeps its id, references and status.
-        if (calcPayRun(store, week, running.reserve.wallet).hash !== running.hash)
+        if (!sameTerms(running, calcPayRun(store, week, running.reserve.wallet)))
           throw new RouteError(
             409,
             'TERMS_CHANGED',
-            `Approved hours for ${week} changed since the run was paid. Nothing will be resent.`,
+            `Approved hours or expenses for ${week} changed since the run was paid. Nothing will be resent.`,
           );
         const { payoutToken, reserveToken, balance } = await pay.previewRun(running);
         return { run: running, tokens: { payoutToken, reserveToken }, balance };
@@ -369,11 +382,12 @@ export function createAlfrdRoutes(deps: RouteDeps) {
         throw badRequest(
           'tokens.payoutToken must be the preview token; "" is only for a reserve retry',
         );
-      if (calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
+      // Hours are in the hash; expenses are not, so sameTerms compares each leg's amount too.
+      if (!sameTerms(draft, calcPayRun(store, draft.period, draft.reserve.wallet)))
         throw new RouteError(
           409,
           'TERMS_CHANGED',
-          `Approved hours for ${draft.period} changed since the preview. Preview again.`,
+          `Approved hours or expenses for ${draft.period} changed since the preview. Preview again.`,
         );
       // Record that money may be moving before asking the provider, so a crash mid-call leaves
       // "unknown" (check status, never resend) rather than a draft someone could pay again.
