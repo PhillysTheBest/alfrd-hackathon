@@ -324,10 +324,6 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(sent.status, 'unknown');
     assert.equal(sent.error?.code, 'OUTCOME_UNKNOWN');
 
-    const check = await api('GET', `payruns/${sent.id}`);
-    assert.equal(check.body.status, 'unknown');
-    assert.equal(pay.calls.refresh, 1);
-
     const preview = await api('POST', 'payruns/preview', { period: W49 });
     assert.equal(preview.status, 409);
     assert.equal(preview.body.error.code, 'RUN_IN_PROGRESS');
@@ -341,6 +337,19 @@ describe('pay runs (CONTRACT §8)', () => {
       [sent.id],
     );
     assert.equal(pay.calls.execute.length, 1);
+  });
+
+  test('an unknown outcome settles on Check status once the provider has the batch', async () => {
+    setup({ execute: ['OUTCOME_UNKNOWN'] });
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal(sent.status, 'unknown');
+
+    const check = await api('GET', `payruns/${sent.id}`);
+    assert.equal(check.body.status, 'paid');
+    assert.equal(pay.calls.refresh, 1);
+    assert.equal(pay.calls.execute.length, 1);
+    assert.deepEqual(Object.keys(mem.saved().paid_keys).sort(), ['w_a:2026-W49', 'w_b:2026-W49']);
   });
 
   test('a provider error can be retried with the same run and references', async () => {

@@ -43,6 +43,8 @@ const mockSignature = (leg: number) => '1'.repeat(63) + SIG_TAIL[leg % SIG_TAIL.
 export function createMockPay(options: MockPayOptions = {}): MockPay {
   const outcomes = [...(options.execute ?? [])];
   const calls: MockPay['calls'] = { preview: 0, execute: [], refresh: 0, verify: [] };
+  // OUTCOME_UNKNOWN means the provider accepted the batch but the answer was lost.
+  const lostAnswers = new Set<string>();
   const total = (run: PayRun) =>
     run.lines.reduce((sum, l) => sum + units(l.usdc), 0n) +
     (run.totals.cis_pence > 0 ? units(run.reserve.usdc) : 0n);
@@ -67,6 +69,7 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
     async executeRun(run, tokens) {
       calls.execute.push(tokens);
       const outcome = outcomes.shift() ?? 'accept';
+      if (outcome === 'OUTCOME_UNKNOWN') lostAnswers.add(run.payout_reference);
       if (outcome !== 'accept') throw new MockPayError(outcome, `MOCK: ${outcome}`);
       return {
         ...run,
@@ -80,10 +83,12 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
     },
     async refreshRun(run) {
       calls.refresh++;
-      if (!run.batch_id) throw new MockPayError('OUTCOME_UNKNOWN', 'MOCK: no batch found yet');
+      if (!run.batch_id && !lostAnswers.has(run.payout_reference))
+        throw new MockPayError('OUTCOME_UNKNOWN', 'MOCK: no batch found yet');
       const settle = options.settle ?? 'confirmed';
       return {
         ...run,
+        batch_id: run.batch_id ?? `MOCK-${run.payout_reference}`,
         lines: run.lines.map((l, i) =>
           options.failWorkers?.includes(l.worker_id)
             ? { ...l, status: 'failed' as const, error: 'MOCK: recipient failed' }
