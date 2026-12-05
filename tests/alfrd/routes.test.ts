@@ -432,16 +432,16 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(mem.saved().payruns[0]!.status, 'partially_failed');
   });
 
-  test('an empty payoutToken (batch already accepted, reserve left) reaches app/pay', async () => {
+  test('an empty payoutToken on a draft run is 400 and sends nothing (§8 4a)', async () => {
     await decideGolden();
     const preview = await api('POST', 'payruns/preview', { period: W49 });
     const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
       tokens: { payoutToken: '', reserveToken: preview.body.tokens.reserveToken },
     });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(pay.calls.execute, [
-      { payoutToken: '', reserveToken: preview.body.tokens.reserveToken },
-    ]);
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'BAD_REQUEST');
+    assert.equal(pay.calls.execute.length, 0);
+    assert.equal(mem.saved().payruns[0]!.status, 'draft');
   });
 
   test('preview errors: nothing approved, short of funds, no reserve wallet', async () => {

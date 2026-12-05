@@ -344,7 +344,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const raw = body.tokens;
     const tokens = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
     // An empty payoutToken is how previewRun says the batch was already accepted and only the
-    // reserve is left to send. Pass it through unchanged; app/pay sends nothing for it.
+    // reserve is left to send. §8 4a: it is accepted only for a reserve retry (checked below).
     if (typeof tokens.payoutToken !== 'string') throw badRequest('tokens.payoutToken is required');
     if (typeof tokens.reserveToken !== 'string')
       throw badRequest('tokens.reserveToken is required');
@@ -363,6 +363,11 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       if (IN_FLIGHT.includes(draft.status) && !retry) throw runInProgress(draft);
       if (draft.status !== 'draft' && !retry)
         throw new RouteError(409, 'NOT_PREVIEWED', `Preview ${draft.period} again before paying.`);
+      // §8 4a: payoutToken "" is accepted only for a reserve retry. On a draft it would skip the batch.
+      if (!retry && approved.payoutToken === '')
+        throw badRequest(
+          'tokens.payoutToken must be the preview token; "" is only for a reserve retry',
+        );
       if (calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
         throw new RouteError(
           409,
