@@ -42,6 +42,18 @@ function fakeCore(initial: Store): Core & { store(): Store } {
     },
     isoWeek,
     paidKey: (workerId, period) => `${workerId}:${period}`,
+    decideEntry(store, id, decision, manager, now) {
+      const e = store.entries.find((x) => x.id === id);
+      if (!e) throw codeError('NOT_FOUND', `No entry ${id}`);
+      if (Object.keys(store.paid_keys).some((k) => k.endsWith(`:${isoWeek(e.date)}`)))
+        throw codeError('ALREADY_PAID', `Week ${isoWeek(e.date)} is already paid`);
+      if (e.status !== 'submitted') throw codeError('NOT_SUBMITTED', `Entry ${id} is ${e.status}`);
+      e.status = decision.status;
+      e.decided_by = manager;
+      e.decided_at = now.toISOString();
+      if (decision.status === 'rejected') e.reject_reason = decision.reason;
+      return e;
+    },
     calcPayRun(store, period, reserveWallet) {
       const lines = store.workers.flatMap((w) => {
         const entries = store.entries.filter(
@@ -71,6 +83,7 @@ function fakeCore(initial: Store): Core & { store(): Store } {
           },
         ];
       });
+      if (lines.length === 0) throw codeError('NOTHING_APPROVED', `No approved hours in ${period}`);
       const sum = (k: 'gross_pence' | 'cis_pence' | 'net_pence') =>
         lines.reduce((s, l) => s + l[k], 0);
       const hash = createHash('sha256').update(JSON.stringify(lines)).digest('hex');
@@ -96,7 +109,8 @@ function fakeCore(initial: Store): Core & { store(): Store } {
       const run = store.payruns.find((r) => r.id === paid?.run_id);
       const line = run?.lines.find((l) => l.worker_id === workerId);
       const worker = store.workers.find((w) => w.id === workerId);
-      if (!paid || !run || !line || !worker || !line.status) return null;
+      if (!paid || !run || !line || !worker || !line.status)
+        throw codeError('NOT_PAID', `${workerId} has no confirmed payment for ${period}`);
       const slip: Payslip = {
         worker,
         period,

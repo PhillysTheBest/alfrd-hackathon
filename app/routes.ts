@@ -13,7 +13,10 @@ import type {
 
 export const ALFRD_PREFIX = '/api/alfrd/';
 
-/** The parts of app/core the routes call (app/core/README.md). Injected so tests can fake it. */
+/**
+ * The parts of app/core the routes call. Injected so tests can fake it. Core throws errors with
+ * a string `code` (BAD_TIME, NOTHING_APPROVED, NOT_PAID, ...), mapped below to HTTP statuses.
+ */
 export interface Core {
   load(): Store | Promise<Store>;
   save(store: Store): void | Promise<void>;
@@ -24,7 +27,14 @@ export interface Core {
     period: string,
     reserveWallet: string,
   ): Omit<PayRun, 'id' | 'status' | 'created_at'>;
-  payslipFor(store: Store, workerId: string, period: string): Payslip | null | undefined;
+  decideEntry(
+    store: Store,
+    id: string,
+    decision: { status: 'approved' } | { status: 'rejected'; reason: string },
+    manager: string,
+    now: Date,
+  ): TimeEntry;
+  payslipFor(store: Store, workerId: string, period: string): Payslip;
   paidKey(workerId: string, period: string): string;
 }
 
@@ -77,7 +87,13 @@ const CODE_STATUS: Record<string, number> = {
   OUTCOME_UNKNOWN: 409,
   PROVIDER_ERROR: 502,
   BAD_TIME: 400,
+  BAD_DATE: 400,
+  BAD_PERIOD: 400,
+  NOTHING_APPROVED: 400,
   NOT_SUBMITTED: 409,
+  NOT_FOUND: 404,
+  NOT_PAID: 404,
+  HASH_MISMATCH: 409,
 };
 
 class RouteError extends Error {
@@ -274,18 +290,17 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const reason = approve ? undefined : text(body, 'reason', 500);
     return locked(async () => {
       const store = await core.load();
-      const entry = store.entries.find((e) => e.id === entryId);
-      if (!entry) throw notFound('No such entry');
-      if (entry.status !== 'submitted')
-        throw new RouteError(409, 'NOT_SUBMITTED', `Entry ${entryId} is already ${entry.status}.`);
-      const week = core.isoWeek(entry.date);
-      if (paidLinks(store, week).length > 0) throw alreadyPaid(store, week);
-      const running = inFlight(store, week);
+      const found = store.entries.find((e) => e.id === entryId);
+      // Changing hours while that week's money may be moving would make the paid hash a lie.
+      const running = found && inFlight(store, core.isoWeek(found.date));
       if (running) throw runInProgress(running);
-      entry.status = approve ? 'approved' : 'rejected';
-      entry.decided_by = manager;
-      entry.decided_at = stamp();
-      if (reason !== undefined) entry.reject_reason = reason;
+      const entry = core.decideEntry(
+        store,
+        entryId,
+        reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
+        manager,
+        new Date(now()),
+      );
       await core.save(store);
       return entry;
     });
@@ -406,16 +421,12 @@ export function createAlfrdRoutes(deps: RouteDeps) {
   }
 
   async function payslip(workerId: string, week: string): Promise<Payslip> {
-    const store = await core.load();
-    const slip = core.payslipFor(store, workerId, week);
-    if (!slip) throw notFound(`No paid payslip for ${workerId} in ${week}`);
-    return slip;
+    return core.payslipFor(await core.load(), workerId, week);
   }
 
   async function verify(workerId: string, week: string) {
     const store = await core.load();
     const slip = core.payslipFor(store, workerId, week);
-    if (!slip) throw notFound(`No paid payslip for ${workerId} in ${week}`);
     const runId = store.paid_keys[core.paidKey(workerId, week)]?.run_id;
     const run = store.payruns.find((r) => r.id === runId);
     return {
