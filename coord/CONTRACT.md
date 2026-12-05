@@ -2,7 +2,7 @@
 
 This is the one agreement between the parts: `templates/alfrd/` (screens), `app/server.ts` + `app/routes.ts` (HTTP), `app/core/` (pay engine and store) and `app/pay/` (payments through the starter kit's SDP calls). If you need something different, **edit this file in a PR first, bump the version line, then post on the board** tagging whoever it affects. Don't change a shape silently in code.
 
-Status: **draft v1.1** (v1.1 adds the §8/§9 route errors, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
+Status: **draft v1.2** (v1.1 adds the §8/§9 route errors, v1.2 the CIS reserve retry, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
 
 ---
 
@@ -250,12 +250,21 @@ export class PayError extends Error {
   }
 }
 
-/** Kit preview for the batch and the reserve transfer. Returns the kit's approval tokens. Sends nothing. */
+/**
+ * Kit preview for the legs not yet accepted. Returns the kit's approval tokens. Sends nothing.
+ * A leg with nothing to send gets the token "": the reserve when cis_pence is 0, and the batch
+ * when its intent is already accepted (a reserve retry, §8 step 0r).
+ */
 export function previewRun(
   run: PayRun,
 ): Promise<{ payoutToken: string; reserveToken: string; balance: string; fees: unknown }>;
 
-/** Execute both tokens: payout first, then the reserve transfer. Returns the run with batch_id and leg statuses. */
+/**
+ * Execute the tokens: payout first, then the reserve transfer. Returns the run with batch_id and leg statuses.
+ * Throws a PayError only if the batch was not accepted. Once the batch is accepted it never throws for the
+ * reserve: it returns the run with reserve.status "failed", status "partially_failed" and `error`
+ * (reserve intent "error"), or status "unknown" and `error` (reserve intent "unknown").
+ */
 export function executeRun(
   run: PayRun,
   tokens: { payoutToken: string; reserveToken: string },
@@ -292,15 +301,24 @@ This is the part we explain to judges. **References never change for a given wee
 
 ```
 preview(period):
-  0. If the week has a run that is "pending", "unknown" or "partially_failed" → 409 RUN_IN_PROGRESS, body includes `run`.
+  0. If the week has a run that is "pending", "unknown" or "partially_failed" → 409 RUN_IN_PROGRESS, body includes `run`,
+     except a reserve retry (0r).
+  0r. Reserve retry: the week's run is "partially_failed", run.reserve.status is "failed", and every worker leg is
+      "confirmed" or "finalized". (Failed worker legs go through the SDP dashboard first; processing ones are waited for.)
+      Skip steps 1 and 2: do not recalculate. calcPayRun's hash must still equal run.hash, else 409 TERMS_CHANGED.
+      Balance < reserve amount → 402 INSUFFICIENT_FUNDS. pay.previewRun(the stored run) → payoutToken "" (the batch
+      is already accepted, nothing to resend) and a reserveToken for the SAME `cis-<period>-<hash>` reference.
+      The run keeps its id, references and status "partially_failed". Show the preview: "Retry CIS reserve only".
   1. If every worker in the run has a paid_keys entry → 409 ALREADY_PAID, with `paid: [{ worker_id, run_id, signature, explorer }]`.
   2. calcPayRun → hash → amounts at demo scale.
   3. Employer balance (kit balance()) < total → 402 INSUFFICIENT_FUNDS, nothing previewed.
   4. pay.previewRun → kit tokens. Store run status "draft". Show the preview.
 
 pay(run_id, tokens):          the operator clicked "Approve and pay" on the preview
-  4a. Only a "draft" run can be paid. A "failed" run → 409 NOT_PREVIEWED: retry is preview again (same run id and
-      references), then pay. A "pending", "unknown" or "partially_failed" run → 409 RUN_IN_PROGRESS.
+  4a. Only a "draft" run can be paid, plus a "partially_failed" run that passes the 0r test (a reserve retry).
+      A reserve retry sends payoutToken "" and a non-empty reserveToken; payoutToken "" is accepted only then.
+      A "failed" run → 409 NOT_PREVIEWED: retry is preview again (same run id and references), then pay.
+      A "pending", "unknown" or other "partially_failed" run → 409 RUN_IN_PROGRESS.
   4b. Save the run as status "unknown" BEFORE calling pay, so a crash mid-call never leaves a payable draft.
   5. pay.executeRun. The kit writes the intent BEFORE calling SDP, so a crash leaves a record.
        kit repeated: true        → ALREADY_PAID, show the original result (no second payment)
@@ -308,10 +326,15 @@ pay(run_id, tokens):          the operator clicked "Approve and pay" on the prev
        intent "error"            → status "failed", reason shown, Retry allowed (same references)
        intent "unknown"          → status "unknown". UI shows "We don't know yet" + Check status. NO retry button.
        accepted                  → status "pending"
+       batch accepted, reserve not (executeRun returns it, does not throw)
+                                 → keep executeRun's status and `error` as returned ("partially_failed" with
+                                   reserve.status "failed", or "unknown"). Do not overwrite them with "pending".
+                                   "partially_failed" here is retried by 0r once the worker legs settle.
   6. refresh(run_id), polled by the UI every 3 s:
        all legs confirmed|finalized → "paid", write paid_keys for each worker
-       some legs failed             → "partially_failed": show which worker and why.
-                                       Retry goes through the SDP dashboard for failed recipients (kit rule), then refresh
+       some legs failed             → "partially_failed": show which leg and why.
+                                       A failed worker leg: retry through the SDP dashboard (kit rule), then refresh.
+                                       A failed reserve leg: Retry CIS reserve (0r, then pay), never a new reference.
        still processing             → stays "pending", showing each signature as it appears
 ```
 
@@ -321,20 +344,20 @@ Only `finalized` is irreversible. The payslip shows "Confirmed" or "Finalized" e
 
 Our routes are all under `/api/alfrd/`, and everything else falls through to the kit handler. The UI is served by the kit at `/template/alfrd/` (same origin, which the CSP needs). JSON in and out. Errors are `{ error: { code, message } }`. Every route can return 400 `BAD_REQUEST` (malformed body or parameters) and 404 `NOT_FOUND` (unknown worker, site, entry or run). A 409 `ALREADY_PAID` body also carries `paid: [{ worker_id, run_id, signature, explorer }]`, one per paid worker. A 409 `RUN_IN_PROGRESS` body also carries `run: PayRun`. Money is in pence, plus `usdc` strings where shown.
 
-| Method and path                                           | Body                                                                   | 200 response                                                                         | Errors                                                                                                                       |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/alfrd/workers`                                  |                                                                        | `Worker[]`                                                                           |                                                                                                                              |
-| `GET /api/alfrd/sites`                                    |                                                                        | `Site[]`                                                                             |                                                                                                                              |
-| `POST /api/alfrd/entries`                                 | `{ worker_id, date, site_id, task, time_in, time_out, break_minutes }` | `TimeEntry` (submitted)                                                              | 400 `BAD_TIME`; 409 `DUPLICATE_DAY`                                                                                          |
-| `GET /api/alfrd/entries?period=2026-W49&status=submitted` |                                                                        | `TimeEntry[]`                                                                        |                                                                                                                              |
-| `POST /api/alfrd/entries/:id/approve`                     | `{ manager }`                                                          | `TimeEntry`                                                                          | 409 `NOT_SUBMITTED`; 409 `ALREADY_PAID` (week closed); 409 `RUN_IN_PROGRESS`                                                 |
-| `POST /api/alfrd/entries/:id/reject`                      | `{ manager, reason }`                                                  | `TimeEntry`                                                                          | same                                                                                                                         |
-| `GET /api/alfrd/attention`                                |                                                                        | `{ submitted: TimeEntry[], pending: PayRun[], failed: PayRun[], unknown: PayRun[] }` |                                                                                                                              |
-| `POST /api/alfrd/payruns/preview`                         | `{ period }`                                                           | `{ run: PayRun, tokens, balance }` (nothing sent)                                    | 409 `ALREADY_PAID` + `paid[]`; 409 `RUN_IN_PROGRESS`; 400 `NOTHING_APPROVED`; 402 `INSUFFICIENT_FUNDS`; 503 `NOT_CONFIGURED` |
-| `POST /api/alfrd/payruns/:id/pay`                         | `{ tokens }`                                                           | `PayRun` (`pending`, `failed` or `unknown`)                                          | 409 `ALREADY_PAID`; 409 `TERMS_CHANGED`; 409 `NOT_PREVIEWED`; 409 `RUN_IN_PROGRESS`                                          |
-| `GET /api/alfrd/payruns/:id`                              |                                                                        | `PayRun`, refreshed from SDP                                                         | 404 `NOT_FOUND`                                                                                                              |
-| `GET /api/alfrd/payslips/:worker_id/:period`              |                                                                        | `Payslip`                                                                            | 404 if not paid                                                                                                              |
-| `GET /api/alfrd/payslips/:worker_id/:period/verify`       |                                                                        | `verifyLeg` result for the worker leg and the reserve leg                            |                                                                                                                              |
+| Method and path                                           | Body                                                                   | 200 response                                                                                                                                       | Errors                                                                                                                       |
+| --------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/alfrd/workers`                                  |                                                                        | `Worker[]`                                                                                                                                         |                                                                                                                              |
+| `GET /api/alfrd/sites`                                    |                                                                        | `Site[]`                                                                                                                                           |                                                                                                                              |
+| `POST /api/alfrd/entries`                                 | `{ worker_id, date, site_id, task, time_in, time_out, break_minutes }` | `TimeEntry` (submitted)                                                                                                                            | 400 `BAD_TIME`; 409 `DUPLICATE_DAY`                                                                                          |
+| `GET /api/alfrd/entries?period=2026-W49&status=submitted` |                                                                        | `TimeEntry[]`                                                                                                                                      |                                                                                                                              |
+| `POST /api/alfrd/entries/:id/approve`                     | `{ manager }`                                                          | `TimeEntry`                                                                                                                                        | 409 `NOT_SUBMITTED`; 409 `ALREADY_PAID` (week closed); 409 `RUN_IN_PROGRESS`                                                 |
+| `POST /api/alfrd/entries/:id/reject`                      | `{ manager, reason }`                                                  | `TimeEntry`                                                                                                                                        | same                                                                                                                         |
+| `GET /api/alfrd/attention`                                |                                                                        | `{ submitted: TimeEntry[], pending: PayRun[], failed: PayRun[], unknown: PayRun[] }`                                                               |                                                                                                                              |
+| `POST /api/alfrd/payruns/preview`                         | `{ period }`                                                           | `{ run: PayRun, tokens, balance }` (nothing sent). A reserve retry (§8 0r) returns the stored `partially_failed` run with `tokens.payoutToken: ""` | 409 `ALREADY_PAID` + `paid[]`; 409 `RUN_IN_PROGRESS`; 400 `NOTHING_APPROVED`; 402 `INSUFFICIENT_FUNDS`; 503 `NOT_CONFIGURED` |
+| `POST /api/alfrd/payruns/:id/pay`                         | `{ tokens }`                                                           | `PayRun` (`pending`, `failed`, `unknown`, or `partially_failed` if the reserve failed after the batch was accepted)                                | 409 `ALREADY_PAID`; 409 `TERMS_CHANGED`; 409 `NOT_PREVIEWED`; 409 `RUN_IN_PROGRESS`                                          |
+| `GET /api/alfrd/payruns/:id`                              |                                                                        | `PayRun`, refreshed from SDP                                                                                                                       | 404 `NOT_FOUND`                                                                                                              |
+| `GET /api/alfrd/payslips/:worker_id/:period`              |                                                                        | `Payslip`                                                                                                                                          | 404 if not paid                                                                                                              |
+| `GET /api/alfrd/payslips/:worker_id/:period/verify`       |                                                                        | `verifyLeg` result for the worker leg and the reserve leg                                                                                          |                                                                                                                              |
 
 ```ts
 export interface Payslip {
@@ -371,3 +394,4 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 
 - v1 (2026-12-05): first draft from the product plan, rebuilt on the Alfrd Solana Kit (SDP payouts and transfers, demo scale £1 = 0.01 test USDC).
 - v1.1 (2026-12-05): §8/§9 route errors, approved by Philbert: 409 `RUN_IN_PROGRESS` (preview, pay, approve or reject while the week's run is pending, unknown or partially_failed; body has `run`), 409 `NOT_PREVIEWED` (pay on a failed run; retry is preview then pay with the same references), 400 `BAD_REQUEST` and 404 `NOT_FOUND` on every route, `paid[]` in the `ALREADY_PAID` body, and the run is saved as `unknown` just before calling pay.
+- v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. The golden hash is unchanged.
