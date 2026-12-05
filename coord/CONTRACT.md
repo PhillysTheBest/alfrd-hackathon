@@ -2,7 +2,7 @@
 
 This is the one agreement between the parts: `templates/alfrd/` (screens), `app/server.ts` + `app/routes.ts` (HTTP), `app/core/` (pay engine and store) and `app/pay/` (payments through the starter kit's SDP calls). If you need something different, **edit this file in a PR first, bump the version line, then post on the board** tagging whoever it affects. Don't change a shape silently in code.
 
-Status: **draft v1**, written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
+Status: **draft v1.1** (v1.1 adds the §8/§9 route errors, see §10), written before any code. Units, keys and the hash format are fixed. Endpoint paths can still move until the first API PR merges.
 
 ---
 
@@ -292,12 +292,16 @@ This is the part we explain to judges. **References never change for a given wee
 
 ```
 preview(period):
-  1. If every worker in the run has a paid_keys entry → 409 ALREADY_PAID, with the original signatures and Explorer links.
+  0. If the week has a run that is "pending", "unknown" or "partially_failed" → 409 RUN_IN_PROGRESS, body includes `run`.
+  1. If every worker in the run has a paid_keys entry → 409 ALREADY_PAID, with `paid: [{ worker_id, run_id, signature, explorer }]`.
   2. calcPayRun → hash → amounts at demo scale.
   3. Employer balance (kit balance()) < total → 402 INSUFFICIENT_FUNDS, nothing previewed.
   4. pay.previewRun → kit tokens. Store run status "draft". Show the preview.
 
 pay(run_id, tokens):          the operator clicked "Approve and pay" on the preview
+  4a. Only a "draft" run can be paid. A "failed" run → 409 NOT_PREVIEWED: retry is preview again (same run id and
+      references), then pay. A "pending", "unknown" or "partially_failed" run → 409 RUN_IN_PROGRESS.
+  4b. Save the run as status "unknown" BEFORE calling pay, so a crash mid-call never leaves a payable draft.
   5. pay.executeRun. The kit writes the intent BEFORE calling SDP, so a crash leaves a record.
        kit repeated: true        → ALREADY_PAID, show the original result (no second payment)
        kit 409 different terms   → TERMS_CHANGED, refuse (a paid week is closed)
@@ -315,22 +319,22 @@ Only `finalized` is irreversible. The payslip shows "Confirmed" or "Finalized" e
 
 ## 9. HTTP API (`app/routes.ts`, mounted in front of the kit handler on the same origin)
 
-Our routes are all under `/api/alfrd/`, and everything else falls through to the kit handler. The UI is served by the kit at `/template/alfrd/` (same origin, which the CSP needs). JSON in and out. Errors are `{ error: { code, message } }`. Money is in pence, plus `usdc` strings where shown.
+Our routes are all under `/api/alfrd/`, and everything else falls through to the kit handler. The UI is served by the kit at `/template/alfrd/` (same origin, which the CSP needs). JSON in and out. Errors are `{ error: { code, message } }`. Every route can return 400 `BAD_REQUEST` (malformed body or parameters) and 404 `NOT_FOUND` (unknown worker, site, entry or run). A 409 `ALREADY_PAID` body also carries `paid: [{ worker_id, run_id, signature, explorer }]`, one per paid worker. A 409 `RUN_IN_PROGRESS` body also carries `run: PayRun`. Money is in pence, plus `usdc` strings where shown.
 
-| Method and path                                           | Body                                                                   | 200 response                                                                         | Errors                                                                                             |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `GET /api/alfrd/workers`                                  |                                                                        | `Worker[]`                                                                           |                                                                                                    |
-| `GET /api/alfrd/sites`                                    |                                                                        | `Site[]`                                                                             |                                                                                                    |
-| `POST /api/alfrd/entries`                                 | `{ worker_id, date, site_id, task, time_in, time_out, break_minutes }` | `TimeEntry` (submitted)                                                              | 400 `BAD_TIME`; 409 `DUPLICATE_DAY`                                                                |
-| `GET /api/alfrd/entries?period=2026-W49&status=submitted` |                                                                        | `TimeEntry[]`                                                                        |                                                                                                    |
-| `POST /api/alfrd/entries/:id/approve`                     | `{ manager }`                                                          | `TimeEntry`                                                                          | 409 `NOT_SUBMITTED`; 409 `ALREADY_PAID` (week closed)                                              |
-| `POST /api/alfrd/entries/:id/reject`                      | `{ manager, reason }`                                                  | `TimeEntry`                                                                          | same                                                                                               |
-| `GET /api/alfrd/attention`                                |                                                                        | `{ submitted: TimeEntry[], pending: PayRun[], failed: PayRun[], unknown: PayRun[] }` |                                                                                                    |
-| `POST /api/alfrd/payruns/preview`                         | `{ period }`                                                           | `{ run: PayRun, tokens, balance }` (nothing sent)                                    | 409 `ALREADY_PAID` + links; 400 `NOTHING_APPROVED`; 402 `INSUFFICIENT_FUNDS`; 503 `NOT_CONFIGURED` |
-| `POST /api/alfrd/payruns/:id/pay`                         | `{ tokens }`                                                           | `PayRun` (`pending`, `failed` or `unknown`)                                          | 409 `ALREADY_PAID`; 409 `TERMS_CHANGED`                                                            |
-| `GET /api/alfrd/payruns/:id`                              |                                                                        | `PayRun`, refreshed from SDP                                                         | 404                                                                                                |
-| `GET /api/alfrd/payslips/:worker_id/:period`              |                                                                        | `Payslip`                                                                            | 404 if not paid                                                                                    |
-| `GET /api/alfrd/payslips/:worker_id/:period/verify`       |                                                                        | `verifyLeg` result for the worker leg and the reserve leg                            |                                                                                                    |
+| Method and path                                           | Body                                                                   | 200 response                                                                         | Errors                                                                                                                       |
+| --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/alfrd/workers`                                  |                                                                        | `Worker[]`                                                                           |                                                                                                                              |
+| `GET /api/alfrd/sites`                                    |                                                                        | `Site[]`                                                                             |                                                                                                                              |
+| `POST /api/alfrd/entries`                                 | `{ worker_id, date, site_id, task, time_in, time_out, break_minutes }` | `TimeEntry` (submitted)                                                              | 400 `BAD_TIME`; 409 `DUPLICATE_DAY`                                                                                          |
+| `GET /api/alfrd/entries?period=2026-W49&status=submitted` |                                                                        | `TimeEntry[]`                                                                        |                                                                                                                              |
+| `POST /api/alfrd/entries/:id/approve`                     | `{ manager }`                                                          | `TimeEntry`                                                                          | 409 `NOT_SUBMITTED`; 409 `ALREADY_PAID` (week closed); 409 `RUN_IN_PROGRESS`                                                 |
+| `POST /api/alfrd/entries/:id/reject`                      | `{ manager, reason }`                                                  | `TimeEntry`                                                                          | same                                                                                                                         |
+| `GET /api/alfrd/attention`                                |                                                                        | `{ submitted: TimeEntry[], pending: PayRun[], failed: PayRun[], unknown: PayRun[] }` |                                                                                                                              |
+| `POST /api/alfrd/payruns/preview`                         | `{ period }`                                                           | `{ run: PayRun, tokens, balance }` (nothing sent)                                    | 409 `ALREADY_PAID` + `paid[]`; 409 `RUN_IN_PROGRESS`; 400 `NOTHING_APPROVED`; 402 `INSUFFICIENT_FUNDS`; 503 `NOT_CONFIGURED` |
+| `POST /api/alfrd/payruns/:id/pay`                         | `{ tokens }`                                                           | `PayRun` (`pending`, `failed` or `unknown`)                                          | 409 `ALREADY_PAID`; 409 `TERMS_CHANGED`; 409 `NOT_PREVIEWED`; 409 `RUN_IN_PROGRESS`                                          |
+| `GET /api/alfrd/payruns/:id`                              |                                                                        | `PayRun`, refreshed from SDP                                                         | 404 `NOT_FOUND`                                                                                                              |
+| `GET /api/alfrd/payslips/:worker_id/:period`              |                                                                        | `Payslip`                                                                            | 404 if not paid                                                                                                              |
+| `GET /api/alfrd/payslips/:worker_id/:period/verify`       |                                                                        | `verifyLeg` result for the worker leg and the reserve leg                            |                                                                                                                              |
 
 ```ts
 export interface Payslip {
@@ -366,3 +370,4 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 ## 10. Changelog
 
 - v1 (2026-12-05): first draft from the product plan, rebuilt on the Alfrd Solana Kit (SDP payouts and transfers, demo scale £1 = 0.01 test USDC).
+- v1.1 (2026-12-05): §8/§9 route errors, approved by Philbert: 409 `RUN_IN_PROGRESS` (preview, pay, approve or reject while the week's run is pending, unknown or partially_failed; body has `run`), 409 `NOT_PREVIEWED` (pay on a failed run; retry is preview then pay with the same references), 400 `BAD_REQUEST` and 404 `NOT_FOUND` on every route, `paid[]` in the `ALREADY_PAID` body, and the run is saved as `unknown` just before calling pay.
