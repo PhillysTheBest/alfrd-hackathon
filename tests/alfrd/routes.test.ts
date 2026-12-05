@@ -848,6 +848,35 @@ describe('expenses and client invoices (issue #39)', () => {
     assert.equal(later.status, 200, JSON.stringify(later.body));
   });
 
+  test("an approved expense raises its worker's usdc and leaves the hash and CIS alone", async () => {
+    const jobId = await newJob();
+    const approved = await addExpense(jobId); // w_a, W49, £42.50
+    const pending = await addExpense(jobId, '2026-12-03', 999); // stays submitted: never paid
+    await decideGolden();
+    const before = (await api('POST', 'payruns/preview', { period: W49 })).body.run as PayRun;
+    assert.equal(before.hash, GOLDEN_HASH);
+    assert.equal((await api('POST', `expenses/${approved}/approve`, { manager: 'M' })).status, 200);
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = res.body.run as PayRun;
+    assert.equal(after.id, before.id, 'the draft is previewed again in place');
+    assert.equal(after.hash, GOLDEN_HASH);
+    assert.deepEqual(after.totals, { ...before.totals, expenses_pence: 4250 });
+    assert.deepEqual(after.reserve, before.reserve);
+    const [a0, b0] = before.lines;
+    const [a1, b1] = after.lines;
+    assert.deepEqual(b1, b0, 'w_b unchanged');
+    assert.equal(a1!.cis_pence, a0!.cis_pence);
+    assert.equal(a1!.net_pence, a0!.net_pence);
+    assert.deepEqual(a1!.expense_ids, [approved]);
+    assert.equal(a1!.expenses_pence, 4250);
+    // Base units: £42.50 at demo scale is 4250 × 100 = 425000 (0.425 test USDC).
+    const units = (usdc: string) => BigInt(usdc.replace('.', ''));
+    assert.equal(units(a1!.usdc) - units(a0!.usdc), 425_000n);
+    assert.equal(a1!.reference, a0!.reference);
+    assert.ok(!a1!.expense_ids!.includes(pending));
+  });
+
   test('bad expenses and jobs are refused', async () => {
     const jobId = await newJob();
     const base = { worker_id: 'w_a', job_id: jobId, date: '2026-12-02', what: 'Fuel' };
