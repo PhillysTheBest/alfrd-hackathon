@@ -88,6 +88,7 @@ const ID = '[A-Za-z0-9_-]{1,64}';
 // Runs whose money may already be moving. A new preview or pay for the week waits on them.
 const IN_FLIGHT: readonly PayRunStatus[] = ['pending', 'unknown', 'partially_failed'];
 const SETTLED: readonly (string | undefined)[] = ['confirmed', 'finalized'];
+const REFRESH_INVOICE: readonly InvoiceStatus[] = ['awaiting_payment', 'unknown'];
 const CODE_STATUS: Record<string, number> = {
   ALREADY_PAID: 409,
   TERMS_CHANGED: 409,
@@ -344,7 +345,7 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const raw = body.tokens;
     const tokens = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
     // An empty payoutToken is how previewRun says the batch was already accepted and only the
-    // reserve is left to send. Pass it through unchanged; app/pay sends nothing for it.
+    // reserve is left to send. §8 4a: it is accepted only for a reserve retry (checked below).
     if (typeof tokens.payoutToken !== 'string') throw badRequest('tokens.payoutToken is required');
     if (typeof tokens.reserveToken !== 'string')
       throw badRequest('tokens.reserveToken is required');
@@ -363,6 +364,11 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       if (IN_FLIGHT.includes(draft.status) && !retry) throw runInProgress(draft);
       if (draft.status !== 'draft' && !retry)
         throw new RouteError(409, 'NOT_PREVIEWED', `Preview ${draft.period} again before paying.`);
+      // §8 4a: payoutToken "" is accepted only for a reserve retry. On a draft it would skip the batch.
+      if (!retry && approved.payoutToken === '')
+        throw badRequest(
+          'tokens.payoutToken must be the preview token; "" is only for a reserve retry',
+        );
       if (calcPayRun(store, draft.period, draft.reserve.wallet).hash !== draft.hash)
         throw new RouteError(
           409,
@@ -459,6 +465,15 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const reason = approve ? undefined : text(body, 'reason', 500);
     return locked(async () => {
       const store: ExtrasStore = io.load();
+      // CONTRACT v1.4, as for hours: an expense changes its worker's leg for isoWeek(date), so it
+      // can't be decided while that week's money may be moving, or once the worker's week is paid.
+      const found = (store.expenses ?? []).find((x) => x.id === id);
+      if (found) {
+        const week = isoWeek(found.date);
+        const running = inFlight(store, week);
+        if (running) throw runInProgress(running);
+        if (store.paid_keys[paidKey(found.worker_id, week)]) throw paidError(store, week);
+      }
       const expense = decideExpense(
         store,
         id,
@@ -520,8 +535,17 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const store: ExtrasStore = io.load();
       const stored = (store.invoices ?? []).find((i) => i.id === id);
       if (!stored) throw notFound('No such invoice');
-      if (stored.status !== 'awaiting_payment' || !pay.invoiceStatus) return stored;
-      const { status, signature } = await pay.invoiceStatus(stored);
+      // CONTRACT v1.4: refresh while awaiting payment, and while unknown (a create got no answer).
+      if (!REFRESH_INVOICE.includes(stored.status) || !pay.invoiceStatus) return stored;
+      let answer: { status: InvoiceStatus; signature?: string };
+      try {
+        answer = await pay.invoiceStatus(stored);
+      } catch (e) {
+        // Still no answer: show the stored invoice as it is, as getRun does.
+        if (errorCode(e) === 'OUTCOME_UNKNOWN') return stored;
+        throw e;
+      }
+      const { status, signature } = answer;
       const invoice: ClientInvoice = { ...stored, status, ...(signature ? { signature } : {}) };
       putInvoice(store, invoice);
       io.save(store);

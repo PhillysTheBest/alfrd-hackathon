@@ -28,8 +28,8 @@
 //   4a  "failed" → 409 NOT_PREVIEWED                       here: "§8 4a: a failed run ..."
 //   4a  "pending", "unknown", other "partially_failed" → 409 RUN_IN_PROGRESS
 //         here: "§8 4a: ... RUN_IN_PROGRESS"; also routes.test.ts (unknown)
-//   4a  payoutToken "" refused outside a reserve retry     here: "§8 4a: payoutToken \"\" ..." (todo,
-//         see the test; routes.test.ts "an empty payoutToken ... reaches app/pay" asserts the opposite)
+//   4a  payoutToken "" refused outside a reserve retry     here: "§8 4a: payoutToken \"\" ..."
+//         also: routes.test.ts "an empty payoutToken on a draft run is 400 ..."
 //   4b  run saved "unknown" before executeRun              here: "§8 4b: ..."
 //   5   kit repeated: true → ALREADY_PAID, no second payment   here: "§8 5: kit repeated ..."
 //         (app/pay level: pay.test.ts "a repeat gives ALREADY_PAID and never calls execute again")
@@ -278,25 +278,17 @@ test('§8 4a: a reserve retry must send payoutToken "" and a reserveToken', asyn
   assert.deepEqual(mem.saved().payruns, [run]);
 });
 
-test(
-  '§8 4a: payoutToken "" is refused outside a reserve retry',
-  {
-    todo:
-      'app/routes.ts execute() passes payoutToken "" through for a draft run (and routes.test.ts ' +
-      '"an empty payoutToken ... reaches app/pay" asserts that). CONTRACT §8 4a says "" is ' +
-      'accepted only for a reserve retry.',
-  },
-  async () => {
-    const run = storedRun('draft');
-    setup(run);
-    const res = await api('POST', `payruns/${run.id}/pay`, {
-      tokens: { payoutToken: '', reserveToken: 'T-reserve' },
-    });
-    assert.ok(res.status >= 400, `expected a refusal, got ${res.status}`);
-    assert.equal(pay.calls.execute.length, 0);
-    assert.equal(mem.saved().payruns[0]!.status, 'draft');
-  },
-);
+test('§8 4a: payoutToken "" is refused outside a reserve retry', async () => {
+  const run = storedRun('draft');
+  setup(run);
+  const res = await api('POST', `payruns/${run.id}/pay`, {
+    tokens: { payoutToken: '', reserveToken: 'T-reserve' },
+  });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error.code, 'BAD_REQUEST');
+  assert.equal(pay.calls.execute.length, 0);
+  assert.deepEqual(mem.saved().payruns, [run], 'run unchanged');
+});
 
 test('§8 4b: the run is saved "unknown" before executeRun is called', async () => {
   const run = storedRun('draft');

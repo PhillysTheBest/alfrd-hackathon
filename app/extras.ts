@@ -1,25 +1,11 @@
-// Worker expenses and 3-stage client invoices (issue #39). Proposed CONTRACT v1.4 shapes, posted on
-// the board at 14:39; they move to app/core/types.ts once Claude A writes them into the contract.
-// The §4 timesheet hash and the W49 golden run are untouched: nothing here feeds calcPayRun yet.
+// Worker expenses and 3-stage client invoices (issue #39, CONTRACT v1.4). `Expense` and
+// `Store.expenses` live in app/core/types.ts because calcPayRun reads them: approved expenses ride
+// in the worker's leg for isoWeek(date), outside CIS and the §4 hash. Jobs and invoices live here.
 // Kit rules (nkemkaakah, 14:39): a payer link is shown once at creation and never stored; an
-// invoice expires within 15-1440 minutes, so each stage is issued when it falls due; approved
-// expenses are reimbursed in their own `exp-<period>` batch, outside CIS and the hash.
+// invoice expires within 15-1440 minutes, so each stage is issued when it falls due.
 import { penceToUsdc } from './core/calc.ts';
 import { CoreError, isoWeek } from './core/time.ts';
-import type { EntryStatus, Store } from './core/types.ts';
-
-export interface Expense {
-  id: string; // "x_a_1"
-  worker_id: string;
-  job_id: string;
-  date: string; // YYYY-MM-DD
-  amount_pence: number;
-  what: string; // "Mortar mix, 10 bags"
-  status: EntryStatus;
-  decided_by?: string;
-  decided_at?: string;
-  reject_reason?: string;
-}
+import type { Expense, Store } from './core/types.ts';
 
 export interface Job {
   id: string; // "job_leeds_14"
@@ -55,9 +41,8 @@ export interface ClientInvoice {
   created_at?: string;
 }
 
-/** The fields the extras add to data/store.json. Optional, so an older store still loads. */
+/** The fields the extras add to data/store.json (`expenses?` is in core's Store). Optional, so an older store still loads. */
 export interface ExtrasStore extends Store {
-  expenses?: Expense[];
   jobs?: Job[];
   invoices?: ClientInvoice[];
 }

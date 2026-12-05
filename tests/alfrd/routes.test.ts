@@ -11,6 +11,7 @@ import {
   type MockPay,
   type MockPayOptions,
 } from '../../app/mock-pay.ts';
+import type { ExtrasStore } from '../../app/extras.ts';
 import { createAlfrdRoutes, type StoreIO } from '../../app/routes.ts';
 
 const W49 = '2026-W49';
@@ -432,16 +433,16 @@ describe('pay runs (CONTRACT §8)', () => {
     assert.equal(mem.saved().payruns[0]!.status, 'partially_failed');
   });
 
-  test('an empty payoutToken (batch already accepted, reserve left) reaches app/pay', async () => {
+  test('an empty payoutToken on a draft run is 400 and sends nothing (§8 4a)', async () => {
     await decideGolden();
     const preview = await api('POST', 'payruns/preview', { period: W49 });
     const res = await api('POST', `payruns/${preview.body.run.id}/pay`, {
       tokens: { payoutToken: '', reserveToken: preview.body.tokens.reserveToken },
     });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(pay.calls.execute, [
-      { payoutToken: '', reserveToken: preview.body.tokens.reserveToken },
-    ]);
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'BAD_REQUEST');
+    assert.equal(pay.calls.execute.length, 0);
+    assert.equal(mem.saved().payruns[0]!.status, 'draft');
   });
 
   test('preview errors: nothing approved, short of funds, no reserve wallet', async () => {
@@ -776,6 +777,106 @@ describe('expenses and client invoices (issue #39)', () => {
     assert.equal(preview.body.run.totals.gross_pence, 158900);
   });
 
+  async function addExpense(jobId: string, date = '2026-12-02', amount_pence = 4250) {
+    const res = await api('POST', 'expenses', {
+      worker_id: 'w_a',
+      job_id: jobId,
+      date,
+      amount_pence,
+      what: 'Mortar mix, 10 bags',
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    return res.body.id as string;
+  }
+
+  test('an expense is not decided while its week run is pending, unknown or partially_failed', async () => {
+    const cases: [MockPayOptions, string][] = [
+      [{ settle: 'processing' }, 'pending'],
+      [{ execute: ['OUTCOME_UNKNOWN'] }, 'unknown'],
+      [{ execute: ['RESERVE_FAILED'] }, 'partially_failed'],
+    ];
+    for (const [options, status] of cases) {
+      setup(options);
+      const jobId = await newJob();
+      const id = await addExpense(jobId);
+      await decideGolden();
+      const preview = await api('POST', 'payruns/preview', { period: W49 });
+      const sent = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+        tokens: preview.body.tokens,
+      });
+      assert.equal(sent.body.status, status);
+      for (const [route, body] of [
+        ['approve', { manager: 'M' }],
+        ['reject', { manager: 'M', reason: 'no' }],
+      ] as const) {
+        const res = await api('POST', `expenses/${id}/${route}`, body);
+        assert.equal(res.status, 409, `${status} ${route}`);
+        assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+        assert.equal(res.body.run.status, status);
+      }
+      const saved = mem.saved().expenses!.find((x) => x.id === id)!;
+      assert.equal(saved.status, 'submitted');
+    }
+  });
+
+  test("an expense in a worker's paid week is refused with the original payments", async () => {
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    const nextWeek = await addExpense(jobId, '2026-12-08', 100);
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal((await api('GET', `payruns/${sent.id}`)).body.status, 'paid');
+    for (const [route, body] of [
+      ['approve', { manager: 'M' }],
+      ['reject', { manager: 'M', reason: 'no' }],
+    ] as const) {
+      const res = await api('POST', `expenses/${id}/${route}`, body);
+      assert.equal(res.status, 409, route);
+      assert.equal(res.body.error.code, 'ALREADY_PAID');
+      assert.deepEqual(
+        res.body.paid.map((p: { worker_id: string; run_id: string }) => [p.worker_id, p.run_id]),
+        [
+          ['w_a', sent.id],
+          ['w_b', sent.id],
+        ],
+      );
+      assert.ok(res.body.paid.every((p: { explorer: string }) => p.explorer.includes('devnet')));
+    }
+    assert.equal(mem.saved().expenses!.find((x) => x.id === id)!.status, 'submitted');
+    // Another week of the same worker is still open.
+    const later = await api('POST', `expenses/${nextWeek}/approve`, { manager: 'M' });
+    assert.equal(later.status, 200, JSON.stringify(later.body));
+  });
+
+  test("an approved expense raises its worker's usdc and leaves the hash and CIS alone", async () => {
+    const jobId = await newJob();
+    const approved = await addExpense(jobId); // w_a, W49, £42.50
+    const pending = await addExpense(jobId, '2026-12-03', 999); // stays submitted: never paid
+    await decideGolden();
+    const before = (await api('POST', 'payruns/preview', { period: W49 })).body.run as PayRun;
+    assert.equal(before.hash, GOLDEN_HASH);
+    assert.equal((await api('POST', `expenses/${approved}/approve`, { manager: 'M' })).status, 200);
+    const res = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = res.body.run as PayRun;
+    assert.equal(after.id, before.id, 'the draft is previewed again in place');
+    assert.equal(after.hash, GOLDEN_HASH);
+    assert.deepEqual(after.totals, { ...before.totals, expenses_pence: 4250 });
+    assert.deepEqual(after.reserve, before.reserve);
+    const [a0, b0] = before.lines;
+    const [a1, b1] = after.lines;
+    assert.deepEqual(b1, b0, 'w_b unchanged');
+    assert.equal(a1!.cis_pence, a0!.cis_pence);
+    assert.equal(a1!.net_pence, a0!.net_pence);
+    assert.deepEqual(a1!.expense_ids, [approved]);
+    assert.equal(a1!.expenses_pence, 4250);
+    // Base units: £42.50 at demo scale is 4250 × 100 = 425000 (0.425 test USDC).
+    const units = (usdc: string) => BigInt(usdc.replace('.', ''));
+    assert.equal(units(a1!.usdc) - units(a0!.usdc), 425_000n);
+    assert.equal(a1!.reference, a0!.reference);
+    assert.ok(!a1!.expense_ids!.includes(pending));
+  });
+
   test('bad expenses and jobs are refused', async () => {
     const jobId = await newJob();
     const base = { worker_id: 'w_a', job_id: jobId, date: '2026-12-02', what: 'Fuel' };
@@ -849,6 +950,52 @@ describe('expenses and client invoices (issue #39)', () => {
     const again = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(again.body.reference, `inv-${jobId}-deposit-2`);
+  });
+
+  test('an unknown invoice is refreshed through invoiceStatus; a draft one is not', async () => {
+    const jobId = await newJob();
+    // The create call got no answer, so the invoice stays "unknown".
+    const create = pay.createInvoice!;
+    pay.createInvoice = async () => {
+      throw new MockPayError('OUTCOME_UNKNOWN', 'MOCK: no answer');
+    };
+    const lost = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(lost.status, 409);
+    const id = `inv-${jobId}-deposit`;
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.find((i) => i.id === id)!.status,
+      'unknown',
+    );
+    pay.createInvoice = create;
+    pay.invoiceStatus = async () => {
+      throw new MockPayError('OUTCOME_UNKNOWN', 'MOCK: still no answer');
+    };
+    const still = await api('GET', `invoices/${id}`);
+    assert.equal(still.status, 200, JSON.stringify(still.body));
+    assert.equal(still.body.status, 'unknown');
+    const asked: string[] = [];
+    pay.invoiceStatus = async (inv) => {
+      asked.push(inv.reference);
+      return { status: 'awaiting_payment' };
+    };
+    const res = await api('GET', `invoices/${id}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.status, 'awaiting_payment');
+    assert.deepEqual(asked, [id]);
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.find((i) => i.id === id)!.status,
+      'awaiting_payment',
+    );
+
+    // A draft (created call refused) is not refreshed.
+    const draftJob = await newJob();
+    pay.createInvoice = async () => {
+      throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
+    };
+    await api('POST', `jobs/${draftJob}/invoices/deposit`, {});
+    const draft = await api('GET', `invoices/inv-${draftJob}-deposit`);
+    assert.equal(draft.body.status, 'draft');
+    assert.deepEqual(asked, [id]);
   });
 
   test('once the final invoice is out, its expenses are fixed', async () => {
