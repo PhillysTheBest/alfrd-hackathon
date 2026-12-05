@@ -285,6 +285,8 @@ export function verifyLeg(
 }>;
 ```
 
+`app/server.ts` builds it with `createKitPay({ client, wallet, projectId, intents })` from `app/pay/index.ts`, sharing one `createIntentStore(...)` with the kit handler. Errors are `PayError` with a `PayErrorCode` in `.code`. `previewRun` returns `fees: null`, because SDP estimates batch fees only at execute, once recipients are registered.
+
 How kit requests map to ours:
 
 | Our call | Kit call (in process, via `createOperations`)                                                                  | Reference                                        |
@@ -394,4 +396,4 @@ The kit's own routes (`/api/readiness`, `/api/payouts/*`, `/api/transfers/*`, `/
 
 - v1 (2026-12-05): first draft from the product plan, rebuilt on the Alfrd Solana Kit (SDP payouts and transfers, demo scale £1 = 0.01 test USDC).
 - v1.1 (2026-12-05): §8/§9 route errors, approved by Philbert: 409 `RUN_IN_PROGRESS` (preview, pay, approve or reject while the week's run is pending, unknown or partially_failed; body has `run`), 409 `NOT_PREVIEWED` (pay on a failed run; retry is preview then pay with the same references), 400 `BAD_REQUEST` and 404 `NOT_FOUND` on every route, `paid[]` in the `ALREADY_PAID` body, and the run is saved as `unknown` just before calling pay.
-- v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. The golden hash is unchanged.
+- v1.2 (2026-12-05): CIS reserve retry (#22). §7: `previewRun` gives `""` for a leg already accepted, and `executeRun` returns (not throws) a reserve failure after the batch is accepted. §8: step 0r lets a `partially_failed` run whose only failed leg is the reserve be previewed again with the same `cis-` reference and paid with `payoutToken: ""`. Step 5 keeps the status `executeRun` returns. §9 preview and pay accept a reserve retry. §7 also names the factory `createKitPay` and `fees: null`. The golden hash is unchanged.
