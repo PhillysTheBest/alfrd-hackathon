@@ -88,6 +88,7 @@ const ID = '[A-Za-z0-9_-]{1,64}';
 // Runs whose money may already be moving. A new preview or pay for the week waits on them.
 const IN_FLIGHT: readonly PayRunStatus[] = ['pending', 'unknown', 'partially_failed'];
 const SETTLED: readonly (string | undefined)[] = ['confirmed', 'finalized'];
+const REFRESH_INVOICE: readonly InvoiceStatus[] = ['awaiting_payment', 'unknown'];
 const CODE_STATUS: Record<string, number> = {
   ALREADY_PAID: 409,
   TERMS_CHANGED: 409,
@@ -534,8 +535,17 @@ export function createAlfrdRoutes(deps: RouteDeps) {
       const store: ExtrasStore = io.load();
       const stored = (store.invoices ?? []).find((i) => i.id === id);
       if (!stored) throw notFound('No such invoice');
-      if (stored.status !== 'awaiting_payment' || !pay.invoiceStatus) return stored;
-      const { status, signature } = await pay.invoiceStatus(stored);
+      // CONTRACT v1.4: refresh while awaiting payment, and while unknown (a create got no answer).
+      if (!REFRESH_INVOICE.includes(stored.status) || !pay.invoiceStatus) return stored;
+      let answer: { status: InvoiceStatus; signature?: string };
+      try {
+        answer = await pay.invoiceStatus(stored);
+      } catch (e) {
+        // Still no answer: show the stored invoice as it is, as getRun does.
+        if (errorCode(e) === 'OUTCOME_UNKNOWN') return stored;
+        throw e;
+      }
+      const { status, signature } = answer;
       const invoice: ClientInvoice = { ...stored, status, ...(signature ? { signature } : {}) };
       putInvoice(store, invoice);
       io.save(store);

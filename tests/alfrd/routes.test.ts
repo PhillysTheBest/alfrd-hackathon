@@ -11,6 +11,7 @@ import {
   type MockPay,
   type MockPayOptions,
 } from '../../app/mock-pay.ts';
+import type { ExtrasStore } from '../../app/extras.ts';
 import { createAlfrdRoutes, type StoreIO } from '../../app/routes.ts';
 
 const W49 = '2026-W49';
@@ -920,6 +921,52 @@ describe('expenses and client invoices (issue #39)', () => {
     const again = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(again.body.reference, `inv-${jobId}-deposit-2`);
+  });
+
+  test('an unknown invoice is refreshed through invoiceStatus; a draft one is not', async () => {
+    const jobId = await newJob();
+    // The create call got no answer, so the invoice stays "unknown".
+    const create = pay.createInvoice!;
+    pay.createInvoice = async () => {
+      throw new MockPayError('OUTCOME_UNKNOWN', 'MOCK: no answer');
+    };
+    const lost = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(lost.status, 409);
+    const id = `inv-${jobId}-deposit`;
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.find((i) => i.id === id)!.status,
+      'unknown',
+    );
+    pay.createInvoice = create;
+    pay.invoiceStatus = async () => {
+      throw new MockPayError('OUTCOME_UNKNOWN', 'MOCK: still no answer');
+    };
+    const still = await api('GET', `invoices/${id}`);
+    assert.equal(still.status, 200, JSON.stringify(still.body));
+    assert.equal(still.body.status, 'unknown');
+    const asked: string[] = [];
+    pay.invoiceStatus = async (inv) => {
+      asked.push(inv.reference);
+      return { status: 'awaiting_payment' };
+    };
+    const res = await api('GET', `invoices/${id}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.status, 'awaiting_payment');
+    assert.deepEqual(asked, [id]);
+    assert.equal(
+      (mem.saved() as ExtrasStore).invoices!.find((i) => i.id === id)!.status,
+      'awaiting_payment',
+    );
+
+    // A draft (created call refused) is not refreshed.
+    const draftJob = await newJob();
+    pay.createInvoice = async () => {
+      throw new MockPayError('PROVIDER_ERROR', 'MOCK: refused');
+    };
+    await api('POST', `jobs/${draftJob}/invoices/deposit`, {});
+    const draft = await api('GET', `invoices/inv-${draftJob}-deposit`);
+    assert.equal(draft.body.status, 'draft');
+    assert.deepEqual(asked, [id]);
   });
 
   test('once the final invoice is out, its expenses are fixed', async () => {
