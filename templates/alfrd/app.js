@@ -1400,7 +1400,7 @@ async function jobStages(job, siteName) {
         ? el('small', {}, 'Link expires ' + new Date(inv.expires_at).toLocaleString('en-GB'))
         : '',
       inv.signature ? el('div', {}, 'Client paid: ', sigLink(inv.signature)) : '',
-      el('small', { class: 'mono wrap aside' }, 'Reference ' + inv.reference),
+      el('small', { class: 'mono aside stage-ref' }, 'Reference ' + inv.reference),
       actions,
     );
   });
