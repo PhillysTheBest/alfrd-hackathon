@@ -15,6 +15,17 @@ import type {
   Store,
   TimeEntry,
 } from './core/types.ts';
+import {
+  createExpense,
+  createJob,
+  decideExpense,
+  issuable,
+  jobInvoices,
+  putInvoice,
+  type ClientInvoice,
+  type ExtrasStore,
+  type InvoiceStatus,
+} from './extras.ts';
 
 export const ALFRD_PREFIX = '/api/alfrd/';
 
@@ -39,6 +50,16 @@ export interface Pay {
   executeRun(run: PayRun, tokens: Tokens): Promise<PayRun>;
   refreshRun(run: PayRun): Promise<PayRun>;
   verifyLeg(signature: string, destination: string, usdc: string): Promise<LegCheck>;
+  /** Client invoices (issue #39). Optional until app/pay has them; missing means NOT_CONFIGURED. */
+  createInvoice?(invoice: ClientInvoice): Promise<IssuedInvoice>;
+  invoiceStatus?(invoice: ClientInvoice): Promise<{ status: InvoiceStatus; signature?: string }>;
+}
+export interface IssuedInvoice {
+  invoice_id: string;
+  status: InvoiceStatus;
+  expires_at: string;
+  /** The payer's link. Shown once in the issue response, never stored or logged (kit rule). */
+  payment_url: string;
 }
 
 export interface RouteDeps {
@@ -59,6 +80,7 @@ const SECURITY_HEADERS = {
 };
 const PERIOD = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
 const ENTRY_STATUSES: readonly EntryStatus[] = ['submitted', 'approved', 'rejected'];
+const ID = '[A-Za-z0-9_-]{1,64}';
 // Runs whose money may already be moving. A new preview or pay for the week waits on them.
 const IN_FLIGHT: readonly PayRunStatus[] = ['pending', 'unknown', 'partially_failed'];
 const CODE_STATUS: Record<string, number> = {
@@ -77,6 +99,10 @@ const CODE_STATUS: Record<string, number> = {
   NOT_FOUND: 404,
   NOT_PAID: 404,
   HASH_MISMATCH: 409,
+  BAD_AMOUNT: 400,
+  BAD_STAGES: 400,
+  STAGE_ORDER: 409,
+  ALREADY_INVOICED: 409,
 };
 
 class RouteError extends Error {
@@ -384,6 +410,97 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     });
   }
 
+  function addExpense(body: Record<string, unknown>) {
+    const input = {
+      worker_id: shortText(body, 'worker_id'),
+      job_id: shortText(body, 'job_id'),
+      date: shortText(body, 'date'),
+      amount_pence: body.amount_pence,
+      what: text(body, 'what'),
+    };
+    return locked(async () => {
+      const store: ExtrasStore = io.load();
+      const expense = createExpense(store, input);
+      io.save(store);
+      return expense;
+    });
+  }
+
+  function decideX(id: string, body: Record<string, unknown>, approve: boolean) {
+    const manager = text(body, 'manager', 100);
+    const reason = approve ? undefined : text(body, 'reason', 500);
+    return locked(async () => {
+      const store: ExtrasStore = io.load();
+      const expense = decideExpense(
+        store,
+        id,
+        reason === undefined ? { status: 'approved' } : { status: 'rejected', reason },
+        manager,
+        new Date(now()),
+      );
+      io.save(store);
+      return expense;
+    });
+  }
+
+  function addJob(body: Record<string, unknown>) {
+    const input = {
+      site_id: shortText(body, 'site_id'),
+      client: text(body, 'client', 100),
+      contract_pence: body.contract_pence,
+      stages_pct: body.stages_pct,
+    };
+    return locked(async () => {
+      const store: ExtrasStore = io.load();
+      const job = createJob(store, input);
+      io.save(store);
+      return job;
+    });
+  }
+
+  // Issuing moves no money, so a retry is safe; it reuses the reference and the kit dedupes it.
+  function issueInvoice(jobId: string, label: string) {
+    const create = pay.createInvoice;
+    if (!create) throw new RouteError(503, 'NOT_CONFIGURED', 'Client invoices need app/pay.');
+    return locked(async () => {
+      const store: ExtrasStore = io.load();
+      const draft = issuable(store, jobId, label);
+      // As with pay (§8 4b): record "unknown" first, so a crash mid-call is never shown as unsent.
+      putInvoice(store, { ...draft, status: 'unknown', created_at: stamp() });
+      io.save(store);
+      let issued: IssuedInvoice;
+      try {
+        issued = await create.call(pay, draft);
+      } catch (e) {
+        const code = errorCode(e);
+        if (code !== 'OUTCOME_UNKNOWN') {
+          putInvoice(store, draft);
+          io.save(store);
+        }
+        throw e;
+      }
+      const { payment_url, ...stored } = issued;
+      const invoice: ClientInvoice = { ...draft, ...stored, created_at: stamp() };
+      putInvoice(store, invoice);
+      io.save(store);
+      return { ...invoice, payment_url };
+    });
+  }
+
+  function getInvoice(id: string) {
+    return locked(async () => {
+      const store: ExtrasStore = io.load();
+      const stored = (store.invoices ?? []).find((i) => i.id === id);
+      if (!stored) throw notFound('No such invoice');
+      if (stored.status !== 'awaiting_payment' || !pay.invoiceStatus) return stored;
+      const { status, signature } = await pay.invoiceStatus(stored);
+      const invoice: ClientInvoice = { ...stored, status, ...(signature ? { signature } : {}) };
+      putInvoice(store, invoice);
+      io.save(store);
+      return invoice;
+    });
+  }
+
   async function payslip(workerId: string, week: string): Promise<Payslip> {
     return payslipFor(io.load(), workerId, week);
   }
@@ -432,6 +549,36 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     }
     if (post && (m = /^entries\/([A-Za-z0-9_-]{1,64})\/(approve|reject)$/.exec(path)))
       return decide(m[1]!, await readBody(req), m[2] === 'approve');
+    if (path === 'expenses') {
+      if (post) return addExpense(await readBody(req));
+      if (get) {
+        const week = url.searchParams.get('period');
+        const status = url.searchParams.get('status');
+        const job = url.searchParams.get('job_id');
+        if (status !== null && !ENTRY_STATUSES.includes(status as EntryStatus))
+          throw badRequest('status must be submitted, approved or rejected');
+        const wanted = week === null ? null : period(week);
+        return ((io.load() as ExtrasStore).expenses ?? []).filter(
+          (x) =>
+            (wanted === null || isoWeek(x.date) === wanted) &&
+            (status === null || x.status === status) &&
+            (job === null || x.job_id === job),
+        );
+      }
+    }
+    if (post && (m = new RegExp(`^expenses/(${ID})/(approve|reject)$`).exec(path)))
+      return decideX(m[1]!, await readBody(req), m[2] === 'approve');
+    if (path === 'jobs') {
+      if (post) return addJob(await readBody(req));
+      if (get) return (io.load() as ExtrasStore).jobs ?? [];
+    }
+    if (get && (m = new RegExp(`^jobs/(${ID})/invoices$`).exec(path)))
+      return jobInvoices(io.load(), m[1]!);
+    if (post && (m = new RegExp(`^jobs/(${ID})/invoices/(deposit|middle|final)$`).exec(path))) {
+      await readBody(req);
+      return issueInvoice(m[1]!, m[2]!);
+    }
+    if (get && (m = new RegExp(`^invoices/(${ID})$`).exec(path))) return getInvoice(m[1]!);
     if (post && path === 'payruns/preview') return preview(period((await readBody(req)).period));
     if (post && (m = /^payruns\/([A-Za-z0-9_-]{1,64})\/pay$/.exec(path)))
       return execute(m[1]!, await readBody(req));
