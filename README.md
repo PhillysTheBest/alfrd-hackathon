@@ -18,6 +18,22 @@ Paste each signature here once it's confirmed. Judges look these up.
 > Construction subcontractors wait weeks to be paid for hours that were often tracked on paper.
 > alfrd tracks the hours daily and pays automatically on Solana, with proof.
 
+### Try it yourself
+
+Needs Node 22.18 or newer (it runs the `.ts` files directly, with no build step).
+
+```bash
+git clone https://github.com/PhillysTheBest/alfrd-hackathon.git && cd alfrd-hackathon
+npm ci
+npm run alfrd:seed     # writes data/store.json: the demo week from demo/seed-data.json
+npm run alfrd          # then open http://localhost:8787/template/alfrd/
+```
+
+- **Without SDP settings:** start the server with `ALFRD_PAY=mock npm run alfrd`. Payments go through a mock that sends nothing to SDP or Solana, and every payment it touches is labelled **MOCK** on screen. (Plain `npm run alfrd` with no SDP settings refuses to pay with `NOT_CONFIGURED` and sends nothing.)
+- **With SDP settings** in `.env` (see [Setup](#setup); check with `npm run setup -- check`): the same commands pay for real on Solana devnet, in test USDC, once the site manager approves.
+- **Real signatures** from our own devnet runs are in the [Proof on devnet](#proof-on-devnet) table above, each with an Explorer link.
+- **Demo video:** `TODO: link`
+
 The rest of this file has two halves. **Part 1** explains the idea in plain words and why it's worth building. **Part 2** covers what it takes to build: the stack, the folders, each role's steps, and the checks that tell us we're done.
 
 ---
