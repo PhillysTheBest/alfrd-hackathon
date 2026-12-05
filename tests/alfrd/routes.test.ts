@@ -776,6 +776,77 @@ describe('expenses and client invoices (issue #39)', () => {
     assert.equal(preview.body.run.totals.gross_pence, 158900);
   });
 
+  async function addExpense(jobId: string, date = '2026-12-02', amount_pence = 4250) {
+    const res = await api('POST', 'expenses', {
+      worker_id: 'w_a',
+      job_id: jobId,
+      date,
+      amount_pence,
+      what: 'Mortar mix, 10 bags',
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    return res.body.id as string;
+  }
+
+  test('an expense is not decided while its week run is pending, unknown or partially_failed', async () => {
+    const cases: [MockPayOptions, string][] = [
+      [{ settle: 'processing' }, 'pending'],
+      [{ execute: ['OUTCOME_UNKNOWN'] }, 'unknown'],
+      [{ execute: ['RESERVE_FAILED'] }, 'partially_failed'],
+    ];
+    for (const [options, status] of cases) {
+      setup(options);
+      const jobId = await newJob();
+      const id = await addExpense(jobId);
+      await decideGolden();
+      const preview = await api('POST', 'payruns/preview', { period: W49 });
+      const sent = await api('POST', `payruns/${preview.body.run.id}/pay`, {
+        tokens: preview.body.tokens,
+      });
+      assert.equal(sent.body.status, status);
+      for (const [route, body] of [
+        ['approve', { manager: 'M' }],
+        ['reject', { manager: 'M', reason: 'no' }],
+      ] as const) {
+        const res = await api('POST', `expenses/${id}/${route}`, body);
+        assert.equal(res.status, 409, `${status} ${route}`);
+        assert.equal(res.body.error.code, 'RUN_IN_PROGRESS');
+        assert.equal(res.body.run.status, status);
+      }
+      const saved = mem.saved().expenses!.find((x) => x.id === id)!;
+      assert.equal(saved.status, 'submitted');
+    }
+  });
+
+  test("an expense in a worker's paid week is refused with the original payments", async () => {
+    const jobId = await newJob();
+    const id = await addExpense(jobId);
+    const nextWeek = await addExpense(jobId, '2026-12-08', 100);
+    await decideGolden();
+    const sent = await previewAndPay();
+    assert.equal((await api('GET', `payruns/${sent.id}`)).body.status, 'paid');
+    for (const [route, body] of [
+      ['approve', { manager: 'M' }],
+      ['reject', { manager: 'M', reason: 'no' }],
+    ] as const) {
+      const res = await api('POST', `expenses/${id}/${route}`, body);
+      assert.equal(res.status, 409, route);
+      assert.equal(res.body.error.code, 'ALREADY_PAID');
+      assert.deepEqual(
+        res.body.paid.map((p: { worker_id: string; run_id: string }) => [p.worker_id, p.run_id]),
+        [
+          ['w_a', sent.id],
+          ['w_b', sent.id],
+        ],
+      );
+      assert.ok(res.body.paid.every((p: { explorer: string }) => p.explorer.includes('devnet')));
+    }
+    assert.equal(mem.saved().expenses!.find((x) => x.id === id)!.status, 'submitted');
+    // Another week of the same worker is still open.
+    const later = await api('POST', `expenses/${nextWeek}/approve`, { manager: 'M' });
+    assert.equal(later.status, 200, JSON.stringify(later.body));
+  });
+
   test('bad expenses and jobs are refused', async () => {
     const jobId = await newJob();
     const base = { worker_id: 'w_a', job_id: jobId, date: '2026-12-02', what: 'Fuel' };

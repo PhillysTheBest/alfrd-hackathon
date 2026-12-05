@@ -464,6 +464,15 @@ export function createAlfrdRoutes(deps: RouteDeps) {
     const reason = approve ? undefined : text(body, 'reason', 500);
     return locked(async () => {
       const store: ExtrasStore = io.load();
+      // CONTRACT v1.4, as for hours: an expense changes its worker's leg for isoWeek(date), so it
+      // can't be decided while that week's money may be moving, or once the worker's week is paid.
+      const found = (store.expenses ?? []).find((x) => x.id === id);
+      if (found) {
+        const week = isoWeek(found.date);
+        const running = inFlight(store, week);
+        if (running) throw runInProgress(running);
+        if (store.paid_keys[paidKey(found.worker_id, week)]) throw paidError(store, week);
+      }
       const expense = decideExpense(
         store,
         id,
