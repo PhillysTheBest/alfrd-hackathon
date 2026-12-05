@@ -4,6 +4,31 @@ This wraps the kit's SDP operations for alfrd (CONTRACT §7, §8). **It adds no 
 
 Read first: `docs/kit/AGENTS.md`, `docs/kit/README.md` (Setup, Payouts, Retrying safely), `src/payments/payouts.ts`, `transfers.ts`, `wallets.ts`, and `src/solana/transactions.ts`.
 
+## Using it
+
+```ts
+import { createKitPay } from './pay/index.ts';
+// Share one intent store with the kit handler, so both see the same records in runs/.
+const pay = createKitPay({ client, wallet, projectId, intents });
+```
+
+`pay` matches the `Pay` interface in `app/routes.ts`. Every error is a `PayError` with a `code` from `PayErrorCode`.
+
+| Call                       | Sends? | Notes                                                                                                                                                                                             |
+| -------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previewRun(run)`          | no     | Checks the balance against the legs still to send. A leg SDP already accepted comes back as `ACCEPTED_TOKEN`, and the reserve token is `''` when the week has no CIS.                             |
+| `executeRun(run, tokens)`  | yes    | Payout first, then the reserve. Throws when nothing was accepted. Once the batch is accepted, a reserve problem is recorded on the run (`partially_failed` or `unknown`) instead of being thrown. |
+| `refreshRun(run)`          | no     | One SDP read per leg, no chain RPC. A leg is never reported confirmed without a signature. Core's `settleRun` then sets the run status and writes `paid_keys`.                                    |
+| `verifyLeg(sig, to, usdc)` | no     | Chain check through `inspectTransaction`. A transaction that isn't finalized yet comes back as `matchesExpected: false` with `not_finalized`.                                                     |
+
+Retry rules: references never change for a week. An intent whose outcome is unknown (or left `submitted` by a crash) is checked, never resent. An expired approval is `PROVIDER_ERROR`, so preview again. Tests: `tests/alfrd/pay.test.ts` (offline, fake SDP, no network).
+
+## Devnet status (2026-12-05)
+
+- Employer wallet `5oCWttoveGUk9JRrhWrM1QZ6BSpxod1GVL7wTzC8fNpu` (SDP custody, funded from the Circle faucet). Tax reserve `ADar8Hz5cQeyctNZnyj9efwoVsCPv452yHvRL23Z5gA9`.
+- Memo check: **not on chain.** The `cis-test-001` transfer ([Explorer](https://explorer.solana.com/tx/5wKrU8Lxcvyfu7zMRbGAJDp9X6HpBfPm5xKfSQkVeRxBmhe4sGrjH9LnSkTr2vE47Y65NEcKpvGL76R7x4GHMw3y?cluster=devnet)) has no Memo instruction. SDP stores the reference as `memo` on its own transfer record only, so the timesheet hash is "stored with the SDP transfer reference".
+- Run live payments from one machine. The kit's intents in `runs/` are local, and they are what refuses a repeat or a resend.
+
 ## Steps, in order
 
 1. **Setup and funding** (20 min, once for the team).

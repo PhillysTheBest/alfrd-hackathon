@@ -30,7 +30,7 @@ export class PayError extends Error {
   }
 }
 
-type Operations = Pick<ReturnType<typeof createOperations>, 'preview' | 'execute' | 'status'>;
+type Operations = Pick<ReturnType<typeof createOperations>, 'preview' | 'execute'>;
 
 export interface PayDeps {
   /** One shared instance: its approval tokens live in memory between preview and execute. */
