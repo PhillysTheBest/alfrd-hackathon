@@ -24,10 +24,14 @@ async function call(method, path, body) {
       ? {}
       : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
   );
+  // The server tags responses touched by its mock payments (ALFRD_PAY=mock) with this header.
+  if (response.headers.get('X-Alfrd-Mock')) markMockPay();
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const err = data.error ?? {};
+    // v1.1: extras sit beside `error` in the body, e.g. { error, paid: [...] } or { error, run }.
+    const { error: err = {}, ...extra } = data;
     throw Object.assign(new ApiError(err.message ?? `Request failed (HTTP ${response.status})`), {
+      ...extra,
       ...err,
       status: response.status,
       code: err.code ?? 'HTTP_' + response.status,
@@ -96,7 +100,7 @@ const badge = (map, value) => {
 // A signature link. Mock signatures are not on chain, so they never become Explorer links.
 function sigLink(signature, explorer) {
   if (!signature) return el('span', { class: 'aside' }, 'No signature yet');
-  if (MOCK || signature.startsWith('MOCK'))
+  if (MOCK || mockPay || signature.startsWith('MOCK'))
     return el(
       'span',
       { class: 'mono mock-sig', title: signature },
@@ -143,6 +147,15 @@ const options = (items, value) =>
     if (v === value) o.selected = true;
     return o;
   });
+
+let mockPay = false;
+function markMockPay() {
+  if (mockPay) return;
+  mockPay = true;
+  $('mock-badge').hidden = false;
+  $('mock-badge').textContent = 'MOCK PAYMENTS';
+  $('mode').textContent = 'Mock payments · nothing is sent';
+}
 
 if (MOCK) {
   $('mock-badge').hidden = false;
@@ -484,17 +497,27 @@ async function preview(period, button, workers) {
   try {
     const { run, tokens, balance } = await post('/payruns/preview', { period });
     heldTokens = { runId: run.id, tokens, balance };
-    location.hash = '#payrun/' + run.id; // route() re-renders from GET, tokens stay in memory
+    showRun(run.id); // re-renders from GET; tokens stay in memory
   } catch (e) {
     button.disabled = false;
     button.textContent = 'Preview pay run';
     if (e.code === 'ALREADY_PAID') return view.replaceChildren(alreadyPaid(period, e, workers));
+    if (e.code === 'RUN_IN_PROGRESS' && e.run) {
+      showRun(e.run.id);
+      return say('error', e.message);
+    }
     sayError(e);
   }
 }
 
+// A retry reuses the same run id (CONTRACT v1.1 §8), so the hash may not change.
+function showRun(id) {
+  if (location.hash === '#payrun/' + id) route(true);
+  else location.hash = '#payrun/' + id;
+}
+
 function alreadyPaid(period, e, workers) {
-  const links = e.links ?? e.details?.links ?? [];
+  const links = e.paid ?? [];
   const name = (id) => workers.find((w) => w.id === id)?.name ?? id;
   return el(
     'div',

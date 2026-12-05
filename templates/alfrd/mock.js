@@ -265,6 +265,11 @@ export async function mockApi(method, path, body) {
     const calcd = await calc(s, period);
     if (!calcd.lines.length)
       throw new ApiError(400, 'NOTHING_APPROVED', `No approved hours in ${period} yet.`);
+    const existing = s.payruns.findLast((r) => r.period === period);
+    if (['pending', 'unknown', 'partially_failed'].includes(existing?.status))
+      throw new ApiError(409, 'RUN_IN_PROGRESS', `${period} already has a pay run in progress.`, {
+        run: existing,
+      });
     if (
       allPaid(
         s,
@@ -273,7 +278,7 @@ export async function mockApi(method, path, body) {
       )
     )
       throw new ApiError(409, 'ALREADY_PAID', `${period} is already paid.`, {
-        links: paidLinks(s, period),
+        paid: paidLinks(s, period),
       });
     const total = runTotalPence(calcd);
     if (s.balance_pence < total)
@@ -282,17 +287,21 @@ export async function mockApi(method, path, body) {
         'INSUFFICIENT_FUNDS',
         `Employer wallet has ${usdcOf(s.balance_pence).slice(0, -4)} test USDC, run needs ${usdcOf(total).slice(0, -4)}.`,
       );
-    const n = s.payruns.filter((r) => r.period === period).length + 1;
     const { canonical, ...rest } = calcd; // eslint-disable-line no-unused-vars
+    // v1.1: a draft or failed run is previewed again under the same run id and references.
+    const reuse = existing && ['draft', 'failed'].includes(existing.status) ? existing : null;
+    const n = s.payruns.filter((r) => r.period === period).length + 1;
     const run = {
-      id: `run_${period}_${n}`,
+      id: reuse?.id ?? `run_${period}_${n}`,
       status: 'draft',
       ...rest,
-      created_at: new Date().toISOString(),
+      created_at: reuse?.created_at ?? new Date().toISOString(),
     };
-    s.payruns.push(run);
+    if (reuse) s.payruns[s.payruns.indexOf(reuse)] = run;
+    else s.payruns.push(run);
     save();
-    const t = { payoutToken: `mock-${run.id}-p`, reserveToken: `mock-${run.id}-r` };
+    const k = crypto.randomUUID().slice(0, 8);
+    const t = { payoutToken: `mock-${run.id}-${k}-p`, reserveToken: `mock-${run.id}-${k}-r` };
     tokens.set(t.payoutToken, run.id);
     return { run, tokens: t, balance: usdcOf(s.balance_pence) };
   }
@@ -300,6 +309,10 @@ export async function mockApi(method, path, body) {
   if (method === 'POST' && (m = /^\/payruns\/([^/]+)\/pay$/.exec(p))) {
     const run = s.payruns.find((r) => r.id === m[1]);
     if (!run) throw new ApiError(404, 'NOT_FOUND', 'No such pay run.');
+    if (run.status === 'failed')
+      throw new ApiError(409, 'NOT_PREVIEWED', 'Preview this week again before paying.');
+    if (['pending', 'unknown', 'partially_failed'].includes(run.status))
+      throw new ApiError(409, 'RUN_IN_PROGRESS', 'This pay run is already in progress.', { run });
     if (tokens.get(body.tokens?.payoutToken) !== run.id || run.status !== 'draft')
       throw new ApiError(400, 'BAD_TOKEN', 'This approval was already used or has expired.');
     tokens.delete(body.tokens.payoutToken);
@@ -311,7 +324,7 @@ export async function mockApi(method, path, body) {
       )
     )
       throw new ApiError(409, 'ALREADY_PAID', `${run.period} is already paid.`, {
-        links: paidLinks(s, run.period),
+        paid: paidLinks(s, run.period),
       });
     const attempt = (s.attempts[run.payout_reference] ?? 0) + 1;
     s.attempts[run.payout_reference] = attempt;
