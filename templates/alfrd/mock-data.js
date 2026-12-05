@@ -155,3 +155,14 @@ export const entries = [
     status: 'submitted',
   },
 ];
+
+// v1.4: one job on the Leeds site, billed 30/40/30. £4,800 contract = 48.00 test USDC at demo scale.
+export const jobs = [
+  {
+    id: 'job_leeds_01_1',
+    site_id: 'site_leeds_01',
+    client: 'Kirkstall Homes Ltd',
+    contract_pence: 480000,
+    stages_pct: [30, 40, 30],
+  },
+];

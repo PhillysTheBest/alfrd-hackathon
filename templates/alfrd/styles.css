@@ -59,7 +59,7 @@ footer {
 /* Tabs: a bottom-style bar that wraps nicely on a phone. */
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   max-width: 64rem;
   margin: 0.75rem auto 0;
   padding: 0 clamp(0.75rem, 4vw, 2rem);
@@ -409,5 +409,60 @@ dd {
     font-weight: 700;
     text-align: center;
     text-decoration: none;
+  }
+}
+
+/* v1.4 client stage invoices. */
+.stages {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+.stages > li.stage {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.stages > li.stage[data-status='paid'] {
+  border-color: var(--ok);
+}
+.stage-no {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.stage-amount {
+  font-size: 1.5rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.pay-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+.rows li.is-current {
+  border-color: var(--accent);
+}
+@media (min-width: 48rem) {
+  .stages {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 47.99rem) {
+  .tabs a {
+    font-size: 0.74rem;
+  }
+  .stages .actions button {
+    width: 100%;
   }
 }
