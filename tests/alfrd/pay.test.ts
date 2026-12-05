@@ -572,3 +572,125 @@ test('an intent left "submitted" by a crash is treated as unknown and never rese
     await t.cleanup();
   }
 });
+
+// Review fixes (independent review of app/pay, issue #40). Each case was reproduced first.
+const BALANCE = '/v1/payments/wallets/privy_1/balances';
+const balanceHooks =
+  (h: { low?: () => boolean; down?: () => boolean; settled?: () => boolean }) =>
+  (inner: Client): Client => ({
+    post: (path, body, key) => inner.post(path, body, key),
+    async get(path) {
+      if (path === BALANCE && h.down?.()) throw new ApiError('fetch failed', null, true);
+      const v = (await inner.get(path)) as Record<string, any>;
+      if (path === BALANCE && h.low?.()) v.walletBalances.balances[0].amount = '1000000';
+      if (path === '/v1/payments/transfer-batches/batch_1' && h.settled?.()) {
+        v.recipients = v.recipients.map((r: Record<string, unknown>, i: number) => ({
+          ...r,
+          status: 'confirmed',
+          transferId: `bt_${i}`,
+        }));
+        v.transfers = v.recipients.map((_: unknown, i: number) => ({
+          id: `bt_${i}`,
+          status: 'finalized',
+          signature: sig,
+          error: null,
+        }));
+      }
+      return v;
+    },
+  });
+
+test('a reserve the kit refused before sending can be retried, not stuck as unknown', async () => {
+  let low = false;
+  const t = await setup({ client: balanceHooks({ low: () => low }) });
+  try {
+    const run = goldenRun();
+    const tokens = await t.pay.previewRun(run);
+    low = true;
+    const out = await t.pay.executeRun(run, tokens);
+    assert.equal(out.status, 'partially_failed');
+    assert.equal(out.error?.code, 'INSUFFICIENT_FUNDS');
+    assert.equal(t.transfers().length, 0);
+    assert.equal((await t.intents.read('transfer', run.reserve.reference))?.status, 'error');
+    low = false;
+    await t.pay.refreshRun(out);
+    const retry = await t.pay.previewRun(out);
+    assert.equal(retry.payoutToken, '');
+    assert.notEqual(retry.reserveToken, '');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a failed balance read before the reserve send is a retryable PROVIDER_ERROR', async () => {
+  let down = false;
+  const t = await setup({ client: balanceHooks({ down: () => down }) });
+  try {
+    const run = goldenRun();
+    const tokens = await t.pay.previewRun(run);
+    down = true;
+    const out = await t.pay.executeRun(run, tokens);
+    assert.equal(out.status, 'partially_failed');
+    assert.equal(out.error?.code, 'PROVIDER_ERROR');
+    assert.equal(t.transfers().length, 0);
+    assert.equal((await t.intents.read('transfer', run.reserve.reference))?.status, 'error');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an unknown reserve does not stop the paid batch from settling', async () => {
+  const t = await setup({ client: balanceHooks({ settled: () => true }) });
+  try {
+    const run = goldenRun();
+    const tokens = await t.pay.previewRun(run);
+    t.sdp.failNextSend(new Error('socket hang up'));
+    const out = await t.pay.executeRun(run, tokens);
+    assert.equal(out.status, 'unknown');
+    const fresh = await t.pay.refreshRun(out);
+    assert.deepEqual(
+      fresh.lines.map((l) => [l.status, l.signature]),
+      [
+        ['finalized', sig],
+        ['finalized', sig],
+      ],
+    );
+    assert.equal(fresh.error?.code, 'OUTCOME_UNKNOWN');
+    assert.equal(t.transfers().length, 1, 'never resent');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a reserve that failed on chain after SDP accepted it is not reported as ALREADY_PAID', async () => {
+  const t = await setup({ client: balanceHooks({ settled: () => true }) });
+  try {
+    const run = goldenRun();
+    const out = await t.pay.executeRun(run, await t.pay.previewRun(run));
+    t.sdp.state.transferStatus = 'failed';
+    const fresh = await t.pay.refreshRun(out);
+    assert.equal(fresh.reserve.status, 'failed');
+    await rejectsWith(t.pay.previewRun(fresh), 'PROVIDER_ERROR');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('execute never reports a leg confirmed without a signature', async () => {
+  const t = await setup();
+  try {
+    const run = goldenRun();
+    const tokens = await t.pay.previewRun(run);
+    t.sdp.state.batchStatus = 'confirmed';
+    const out = await t.pay.executeRun(run, tokens);
+    assert.deepEqual(
+      out.lines.map((l) => [l.status, l.signature]),
+      [
+        ['processing', undefined],
+        ['processing', undefined],
+      ],
+    );
+  } finally {
+    await t.cleanup();
+  }
+});

@@ -548,3 +548,143 @@ describe('payslip verify (CONTRACT §9)', () => {
     assert.equal(res.body.error.code, 'NOT_CONFIGURED');
   });
 });
+
+describe('expenses and client invoices (issue #39)', () => {
+  const job = { site_id: 'site_leeds_01', client: 'Leeds Homes Ltd', contract_pence: 1_000_001 };
+  async function newJob(): Promise<string> {
+    const res = await api('POST', 'jobs', job);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    return res.body.id;
+  }
+
+  test('an expense is submitted, decided once, and leaves the golden pay run alone', async () => {
+    const jobId = await newJob();
+    const add = await api('POST', 'expenses', {
+      worker_id: 'w_a',
+      job_id: jobId,
+      date: '2026-12-02',
+      amount_pence: 4250,
+      what: 'Mortar mix, 10 bags',
+    });
+    assert.equal(add.status, 200, JSON.stringify(add.body));
+    assert.equal(add.body.id, 'x_a_1');
+    assert.equal(add.body.status, 'submitted');
+    const ok = await api('POST', 'expenses/x_a_1/approve', { manager: 'Site Manager' });
+    assert.equal(ok.body.status, 'approved');
+    assert.equal(ok.body.decided_by, 'Site Manager');
+    const again = await api('POST', 'expenses/x_a_1/reject', { manager: 'M', reason: 'no' });
+    assert.equal(again.status, 409);
+    const listed = await api('GET', `expenses?period=${W49}&status=approved&job_id=${jobId}`);
+    assert.deepEqual(
+      listed.body.map((x: { id: string }) => x.id),
+      ['x_a_1'],
+    );
+    await decideGolden();
+    const preview = await api('POST', 'payruns/preview', { period: W49 });
+    assert.equal(preview.body.run.hash, GOLDEN_HASH);
+    assert.equal(preview.body.run.totals.gross_pence, 158900);
+  });
+
+  test('bad expenses and jobs are refused', async () => {
+    const jobId = await newJob();
+    const base = { worker_id: 'w_a', job_id: jobId, date: '2026-12-02', what: 'Fuel' };
+    for (const amount_pence of [0, -5, 12.5, '10', 100_000_01])
+      assert.equal((await api('POST', 'expenses', { ...base, amount_pence })).status, 400);
+    assert.equal(
+      (await api('POST', 'expenses', { ...base, job_id: 'job_nope', amount_pence: 100 })).status,
+      404,
+    );
+    assert.equal((await api('POST', 'jobs', { ...job, stages_pct: [50, 50, 10] })).status, 400);
+    assert.equal((await api('POST', 'jobs', { ...job, site_id: 'site_nope' })).status, 404);
+  });
+
+  test('stages are 30/40/30 to the penny, and the final bills approved expenses', async () => {
+    const jobId = await newJob();
+    for (const [amount_pence, approve] of [
+      [4250, true],
+      [999, false],
+    ] as const) {
+      const x = await api('POST', 'expenses', {
+        worker_id: 'w_b',
+        job_id: jobId,
+        date: '2026-12-03',
+        amount_pence,
+        what: 'Fuel',
+      });
+      const route = approve ? 'approve' : 'reject';
+      await api('POST', `expenses/${x.body.id}/${route}`, { manager: 'M', reason: 'dup' });
+    }
+    const list = await api('GET', `jobs/${jobId}/invoices`);
+    assert.deepEqual(
+      list.body.map((i: { label: string; amount_pence: number; status: string }) => [
+        i.label,
+        i.amount_pence,
+        i.status,
+      ]),
+      [
+        ['deposit', 300_000, 'draft'],
+        ['middle', 400_000, 'draft'],
+        ['final', 300_001 + 4250, 'draft'],
+      ],
+    );
+    assert.equal(list.body[0].reference, `inv-${jobId}-deposit`);
+    assert.equal(list.body[0].usdc, '30.000000');
+  });
+
+  test('a stage is issued once, in order, and the payer link is never stored', async () => {
+    const jobId = await newJob();
+    const early = await api('POST', `jobs/${jobId}/invoices/middle`, {});
+    assert.equal(early.status, 409);
+    assert.equal(early.body.error.code, 'STAGE_ORDER');
+    const issued = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    assert.equal(issued.body.status, 'awaiting_payment');
+    assert.match(issued.body.payment_url, /^https:\/\/platform-devnet\.solana\.com\/pay\//);
+    assert.equal(JSON.stringify(mem.saved()).includes('payment_url'), false);
+    const twice = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(twice.body.error.code, 'ALREADY_INVOICED');
+    const paid = await api('GET', `invoices/${issued.body.id}`);
+    assert.equal(paid.body.status, 'paid');
+    assert.ok(paid.body.signature);
+    assert.equal((await api('POST', `jobs/${jobId}/invoices/middle`, {})).status, 200);
+    assert.deepEqual(pay.calls.invoices, [`inv-${jobId}-deposit`, `inv-${jobId}-middle`]);
+  });
+
+  test('an expired stage is issued again under a new reference', async () => {
+    setup({ invoice: 'expired' });
+    const jobId = await newJob();
+    const first = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal((await api('GET', `invoices/${first.body.id}`)).body.status, 'expired');
+    const again = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.reference, `inv-${jobId}-deposit-2`);
+  });
+
+  test('once the final invoice is out, its expenses are fixed', async () => {
+    setup();
+    const jobId = await newJob();
+    for (const label of ['deposit', 'middle', 'final']) {
+      const inv = await api('POST', `jobs/${jobId}/invoices/${label}`, {});
+      assert.equal(inv.status, 200, JSON.stringify(inv.body));
+      await api('GET', `invoices/${inv.body.id}`);
+    }
+    const late = await api('POST', 'expenses', {
+      worker_id: 'w_a',
+      job_id: jobId,
+      date: '2026-12-04',
+      amount_pence: 500,
+      what: 'Late receipt',
+    });
+    const decided = await api('POST', `expenses/${late.body.id}/approve`, { manager: 'M' });
+    assert.equal(decided.status, 409);
+    assert.equal(decided.body.error.code, 'ALREADY_INVOICED');
+  });
+
+  test('without app/pay invoice support, issuing answers NOT_CONFIGURED and saves nothing', async () => {
+    const jobId = await newJob();
+    delete (pay as Partial<MockPay>).createInvoice;
+    const res = await api('POST', `jobs/${jobId}/invoices/deposit`, {});
+    assert.equal(res.status, 503);
+    assert.deepEqual((mem.saved() as { invoices?: unknown[] }).invoices ?? [], []);
+  });
+});

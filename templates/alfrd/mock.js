@@ -10,6 +10,7 @@
 //   fail          first pay → failed (PROVIDER_ERROR); a retry with the same references succeeds
 //   unknown       first pay → unknown; Check status then finds it accepted
 //   partial       w_b's leg fails → partially_failed
+//   reserve       the CIS reserve leg fails once → partially_failed; Retry CIS reserve (v1.2 §8 0r) succeeds
 
 const KEY = 'alfrd-mock-state-v1';
 const CIS_PCT = { gross: 0, registered: 20, unregistered: 30 };
@@ -162,6 +163,10 @@ function advance(s, run) {
       if (scenario === 'partial' && leg.worker_id === 'w_b') {
         leg.status = 'failed';
         leg.error = 'Recipient wallet has no USDC token account (mock)';
+      } else if (scenario === 'reserve' && leg === run.reserve && !s.attempts[leg.reference]) {
+        s.attempts[leg.reference] = 1;
+        leg.status = 'failed';
+        leg.error = 'SDP rejected the reserve transfer (mock)';
       } else {
         leg.status = 'confirmed';
         leg.signature = fakeSig(leg.reference);
@@ -261,6 +266,13 @@ export async function mockApi(method, path, body) {
     if (!calcd.lines.length)
       throw new ApiError(400, 'NOTHING_APPROVED', `No approved hours in ${period} yet.`);
     const existing = s.payruns.findLast((r) => r.period === period);
+    // v1.2 §8 0r: workers all paid, only the reserve failed → reserve-only retry, same run and refs.
+    if (reserveOnly(existing)) {
+      const k = crypto.randomUUID().slice(0, 8);
+      const t = { payoutToken: '', reserveToken: `mock-${existing.id}-${k}-r` };
+      tokens.set(t.reserveToken, existing.id);
+      return { run: existing, tokens: t, balance: usdcOf(s.balance_pence) };
+    }
     if (['pending', 'unknown', 'partially_failed'].includes(existing?.status))
       throw new ApiError(409, 'RUN_IN_PROGRESS', `${period} already has a pay run in progress.`, {
         run: existing,
@@ -304,6 +316,17 @@ export async function mockApi(method, path, body) {
   if (method === 'POST' && (m = /^\/payruns\/([^/]+)\/pay$/.exec(p))) {
     const run = s.payruns.find((r) => r.id === m[1]);
     if (!run) throw new ApiError(404, 'NOT_FOUND', 'No such pay run.');
+    if (body.tokens?.payoutToken === '') {
+      if (!reserveOnly(run) || tokens.get(body.tokens.reserveToken) !== run.id)
+        throw new ApiError(400, 'BAD_TOKEN', 'This approval was already used or has expired.');
+      tokens.delete(body.tokens.reserveToken);
+      run.status = 'pending';
+      run.reserve.status = 'pending';
+      delete run.reserve.error;
+      delete run.error;
+      save();
+      return run;
+    }
     if (run.status === 'failed')
       throw new ApiError(409, 'NOT_PREVIEWED', 'Preview this week again before paying.');
     if (['pending', 'unknown', 'partially_failed'].includes(run.status))
@@ -417,6 +440,14 @@ export async function mockApi(method, path, body) {
   }
 
   throw new ApiError(404, 'NOT_FOUND', `Mock has no route for ${method} ${p}.`);
+}
+
+function reserveOnly(run) {
+  return (
+    run?.status === 'partially_failed' &&
+    run.reserve.status === 'failed' &&
+    run.lines.every((l) => l.status === 'confirmed' || l.status === 'finalized')
+  );
 }
 
 function latestRuns(s) {
