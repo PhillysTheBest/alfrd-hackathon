@@ -1,0 +1,285 @@
+/* alfrd: phone-first, used on site. Site-safety orange on warm grey, big touch targets. */
+:root {
+  --ink: #1b1a17;
+  --muted: #5f5a52;
+  --line: #e2ddd4;
+  --paper: #f4f1ec;
+  --accent: #c2410c;
+  --accent-soft: #fdeadf;
+  --radius: 14px;
+}
+body {
+  background: var(--paper);
+}
+header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+main {
+  max-width: 64rem;
+  margin: auto;
+  padding: 1rem clamp(0.75rem, 4vw, 2rem) 3rem;
+}
+footer {
+  padding: 1.5rem 1rem 2rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+/* Mock labelling: loud on purpose. */
+.mock-badge,
+.mock-tag {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border: 2px dashed var(--bad);
+  border-radius: 6px;
+  color: var(--bad);
+  background: var(--bad-soft);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.mock-sig {
+  color: var(--bad);
+}
+.scale {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 6px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* Tabs: a bottom-style bar that wraps nicely on a phone. */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  max-width: 64rem;
+  margin: 0.75rem auto 0;
+  padding: 0 clamp(0.75rem, 4vw, 2rem);
+  gap: 0.35rem;
+}
+.tabs a {
+  padding: 0.65rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.tabs a[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.view-head h1 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: clamp(1.6rem, 6vw, 2.4rem);
+  letter-spacing: -0.03em;
+}
+.view-head .lede {
+  margin: 0 0 0.5rem;
+}
+.card h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+/* Forms */
+.form-grid {
+  display: grid;
+  gap: 0.9rem;
+}
+.row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+input,
+select,
+button,
+.button {
+  min-height: 3rem;
+  font-size: 1rem;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.big {
+  width: 100%;
+  min-height: 3.6rem;
+  font-size: 1.1rem;
+}
+.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+/* Lists of rows (entries, approvals, runs) */
+.rows {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows li {
+  display: grid;
+  gap: 0.3rem;
+  justify-items: start;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.rows small {
+  color: var(--muted);
+}
+.is-rejected {
+  background: var(--paper);
+  color: var(--muted);
+}
+.is-rejected strong,
+.is-rejected > span:not(.status) {
+  text-decoration: line-through;
+}
+.reject-box {
+  display: grid;
+  width: 100%;
+  gap: 0.5rem;
+}
+.reject-box[hidden] {
+  display: none;
+}
+.error-text {
+  color: var(--bad);
+  font-weight: 600;
+}
+.wrap {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sums div:nth-last-child(2) dd {
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+/* Pay run table: stacked cards on a phone, a real table from 48rem. */
+.payrun {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.payrun thead {
+  display: none;
+}
+.payrun tr {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.2rem 1rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.payrun th[scope='row'] {
+  grid-column: 1 / -1;
+  display: grid;
+  text-align: left;
+}
+.payrun td[data-label]::before {
+  content: attr(data-label) ' ';
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.payrun td:empty {
+  display: none;
+}
+.payrun td[colspan] {
+  grid-column: 1 / -1;
+}
+.reserve-row {
+  background: var(--warn-soft);
+}
+@media (min-width: 48rem) {
+  .payrun thead {
+    display: table-header-group;
+  }
+  .payrun tr {
+    display: table-row;
+  }
+  .payrun th,
+  .payrun td {
+    display: table-cell;
+    padding: 0.6rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+    text-align: right;
+    vertical-align: top;
+  }
+  .payrun th[scope='row'],
+  .payrun thead th:first-child {
+    text-align: left;
+  }
+  .payrun td[data-label]::before {
+    content: none;
+  }
+  .payrun td:empty {
+    display: table-cell;
+  }
+}
+.facts-list {
+  margin-top: 1rem;
+}
+
+/* Payslip verification */
+.verify-box summary {
+  cursor: pointer;
+  list-style: none;
+}
+.verify-box summary h2 {
+  display: inline;
+}
+.canonical {
+  overflow-x: auto;
+  padding: 0.8rem;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #f4f1ec;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

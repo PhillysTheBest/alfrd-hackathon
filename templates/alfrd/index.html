@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>alfrd · Approved hours, paid with proof</title>
+    <link rel="stylesheet" href="../shared/base.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <strong>alfrd</strong>
+        <small>Approved hours, paid with proof</small>
+      </div>
+      <div class="header-end">
+        <span id="mock-badge" class="mock-badge" hidden>MOCK DATA</span>
+        <span id="mode" class="badge">Devnet test USDC</span>
+      </div>
+    </header>
+    <nav class="tabs" aria-label="Screens">
+      <a href="#clock" data-view="clock">Log hours</a>
+      <a href="#manager" data-view="manager">Approvals</a>
+      <a href="#payrun" data-view="payrun">Pay run</a>
+      <a href="#payslip" data-view="payslip">Payslip</a>
+    </nav>
+    <main>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="view" aria-live="polite"></section>
+    </main>
+    <footer>
+      <span id="scale">DEMO SCALE £1 = 0.01 USDC</span> · Devnet test USDC only. alfrd never holds a
+      private key.
+      <button id="mock-reset" class="link" type="button" hidden>Reset mock data</button>
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
