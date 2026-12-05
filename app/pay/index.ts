@@ -477,6 +477,10 @@ export function createKitPay(options: KitPayOptions) {
         'NOT_CONFIGURED',
         'Payments are not configured. Run "npm run setup -- check".',
       );
+    // The kit reads the project id only inside its send, where a missing one is recorded as an
+    // unknown outcome (never resent). Refuse before any approval token is issued instead.
+    if (!options.projectId?.trim())
+      throw new PayError('NOT_CONFIGURED', 'Set SDP_PROJECT_ID in .env and restart.');
     return { client: options.client, wallet: options.wallet };
   };
   const fetcher = options.fetcher ? { fetcher: options.fetcher } : {};
