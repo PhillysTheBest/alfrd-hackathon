@@ -149,6 +149,22 @@ export function createPay(deps: PayDeps) {
     );
   }
 
+  /**
+   * The kit writes a transfer intent as "submitted" before its own send-time checks, and leaves
+   * it there when a check refuses. Nothing was sent, so record it as a resendable "error" rather
+   * than letting it read as an unanswered send (which is never retried).
+   */
+  async function markNotSent(kind: Kind, reference: string, reason: string) {
+    const found = await intents.read(kind, reference);
+    if (found?.status !== 'submitted' || found.providerId) return;
+    await intents.write({
+      ...found,
+      status: 'error',
+      failure: `Not sent: ${reason}`.slice(0, 300),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
   async function sendLeg(
     kind: Kind,
     reference: string,
@@ -182,38 +198,49 @@ export function createPay(deps: PayDeps) {
         if (e.status !== 409) throw e;
         await prior(kind, reference, terms);
         // A 409 with unchanged terms is the kit's send-time review (balance or recipient).
+        await markNotSent(kind, reference, e.message);
         return { ok: false, code: 'INSUFFICIENT_FUNDS', message: e.message };
       }
       if (e instanceof ApiError) {
         const after = await intents.read(kind, reference);
-        return after?.status === 'error'
-          ? { ok: false, code: 'PROVIDER_ERROR', message: e.message }
-          : {
-              ok: false,
-              code: 'OUTCOME_UNKNOWN',
-              message: `${e.message}. We don't know yet if SDP accepted ${reference}; check status.`,
-            };
+        if (after?.status === 'error')
+          return { ok: false, code: 'PROVIDER_ERROR', message: e.message };
+        // The kit's settle() records every failure as "error" or "unknown". An ApiError that
+        // leaves the intent "submitted" came from the kit's pre-send balance read, before
+        // anything was sent, so the leg can be retried with the same reference.
+        if (after?.status === 'submitted' && !after.providerId) {
+          await markNotSent(kind, reference, e.message);
+          return { ok: false, code: 'PROVIDER_ERROR', message: `${e.message}. Nothing was sent.` };
+        }
+        return {
+          ok: false,
+          code: 'OUTCOME_UNKNOWN',
+          message: `${e.message}. We don't know yet if SDP accepted ${reference}; check status.`,
+        };
       }
       throw e;
     }
   }
 
-  function applyPayout(run: PayRun, view: KitView) {
+  // On a repeat the kit's saved result dates from the first send, so it only fills in legs that
+  // have no status yet; refreshRun is what moves them forward.
+  function applyPayout(run: PayRun, view: KitView, repeated: boolean) {
     if (typeof view.providerId === 'string') run.batch_id = view.providerId;
     const recipients = obj(view.detail).recipients;
     if (!Array.isArray(recipients)) return;
     for (const line of run.lines) {
       const r = recipients.map(obj).find((x) => x.reference === line.reference);
-      if (!r) continue;
-      line.status = legStatus(r.status);
+      if (!r || (repeated && line.status)) continue;
+      line.status = signed(legStatus(r.status), line.signature);
       if (typeof r.error === 'string') line.error = r.error;
     }
   }
 
-  function applyReserve(run: PayRun, view: KitView) {
+  function applyReserve(run: PayRun, view: KitView, repeated: boolean) {
+    if (repeated && run.reserve.status) return;
     const d = obj(view.detail);
-    run.reserve.status = legStatus(d.transferStatus);
     if (typeof d.signature === 'string') run.reserve.signature = d.signature;
+    run.reserve.status = signed(legStatus(d.transferStatus), run.reserve.signature);
   }
 
   /** CONTRACT §7. Kit previews for the legs still to send. Sends nothing. */
@@ -232,6 +259,13 @@ export function createPay(deps: PayDeps) {
           'OUTCOME_UNKNOWN',
           `The ${leg} for ${run.period} has no recorded answer. Check status before anything else.`,
         );
+    // SDP accepted the reserve but it failed on chain. Its reference is spent (SDP and the kit
+    // both dedupe on it), so it cannot be resent from here.
+    if (reserve?.status === 'accepted' && run.reserve.status === 'failed')
+      throw new PayError(
+        'PROVIDER_ERROR',
+        `The CIS reserve for ${run.period} was accepted by SDP but failed on chain. Its reference cannot be resent; resolve it in the SDP dashboard.`,
+      );
     const sendPayout = payout?.status !== 'accepted';
     const sendReserve = needsReserve(run) && reserve?.status !== 'accepted';
     if (!sendPayout && !sendReserve)
@@ -276,7 +310,7 @@ export function createPay(deps: PayDeps) {
       tokens.payoutToken,
     );
     if (!payout.ok) throw new PayError(payout.code, payout.message);
-    applyPayout(out, payout.view);
+    applyPayout(out, payout.view, payout.repeated);
     let repeated = payout.repeated;
 
     if (needsReserve(run)) {
@@ -289,9 +323,10 @@ export function createPay(deps: PayDeps) {
           tokens.reserveToken,
         );
       } catch (e) {
+        // Only a coded refusal proves nothing was sent; anything else may follow a send.
         reserve = {
           ok: false,
-          code: e instanceof PayError ? e.code : 'PROVIDER_ERROR',
+          code: e instanceof PayError ? e.code : 'OUTCOME_UNKNOWN',
           message: message(e),
         };
       }
@@ -302,7 +337,7 @@ export function createPay(deps: PayDeps) {
         out.error = { code: reserve.code, message: `CIS reserve: ${reserve.message}` };
         return out;
       }
-      applyReserve(out, reserve.view);
+      applyReserve(out, reserve.view, reserve.repeated);
       repeated &&= reserve.repeated;
     }
 
@@ -341,9 +376,16 @@ export function createPay(deps: PayDeps) {
     const { client } = configured();
 
     const batchId = await providerId('payout', run.payout_reference, run.period);
-    const reserveId = needsReserve(run)
-      ? await providerId('transfer', run.reserve.reference, run.period)
-      : null;
+    // An unknown reserve must not hide the batch: workers' legs still settle and get paid_keys.
+    let reserveId: string | null = null;
+    let reserveUnknown = false;
+    if (needsReserve(run))
+      try {
+        reserveId = await providerId('transfer', run.reserve.reference, run.period);
+      } catch (e) {
+        if (!(e instanceof PayError && e.code === 'OUTCOME_UNKNOWN')) throw e;
+        reserveUnknown = true;
+      }
 
     if (batchId) {
       out.batch_id = batchId;
@@ -378,6 +420,13 @@ export function createPay(deps: PayDeps) {
         };
     }
 
+    if (reserveUnknown) {
+      out.error = {
+        code: 'OUTCOME_UNKNOWN',
+        message: `CIS reserve: no answer recorded for ${run.reserve.reference}. Check again; do not resend.`,
+      };
+      return out;
+    }
     if (out.error?.code === 'OUTCOME_UNKNOWN') delete out.error;
     if (out.status === 'unknown') out.status = 'pending';
     return out;
