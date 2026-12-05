@@ -25,9 +25,11 @@ Needs Node 22.18 or newer (it runs the `.ts` files directly, with no build step)
 ```bash
 git clone https://github.com/PhillysTheBest/alfrd-hackathon.git && cd alfrd-hackathon
 npm ci
-npm run alfrd:seed     # writes data/store.json: the demo week from demo/seed-data.json
+npm run alfrd:seed -- JC7QNc3E6nJF3GxNexJSZ5KERP6e7fuyzCsEUMd8LV3S EGppo6UcAU8ET8SfSjcQUiteZ2miF2uawG2r6VDL6c3V
 npm run alfrd          # then open http://localhost:8787/template/alfrd/
 ```
+
+`alfrd:seed` writes `data/store.json` with the demo week from `demo/seed-data.json`. The two addresses are the demo workers' public devnet wallets; any two Solana public addresses work.
 
 - **Without SDP settings:** start the server with `ALFRD_PAY=mock npm run alfrd`. Payments go through a mock that sends nothing to SDP or Solana, and every payment it touches is labelled **MOCK** on screen. (Plain `npm run alfrd` with no SDP settings refuses to pay with `NOT_CONFIGURED` and sends nothing.)
 - **With SDP settings** in `.env` (see [Setup](#setup); check with `npm run setup -- check`): the same commands pay for real on Solana devnet, in test USDC, once the site manager approves.
@@ -172,7 +174,7 @@ npm run setup -- check                  # ready when the last line starts "Next:
 # once per team (@nkemkaakah runs this, then posts the PUBLIC addresses on the board)
 #   fund the employer wallet with test USDC (faucet.circle.com, Solana devnet) and a little SOL (faucet.solana.com)
 #   create the tax reserve wallet: npm run setup -- wallet privy alfrd-tax-reserve --execute
-npm run alfrd:seed                      # (script added in build step 3) writes data/store.json: 2 workers, 5 days, from CONTRACT §5
+npm run alfrd:seed -- <worker A wallet> <worker B wallet>   # writes data/store.json: 2 workers, 5 days, from CONTRACT §5
 npm run alfrd                           # http://localhost:8787/template/alfrd/
 ```
 
