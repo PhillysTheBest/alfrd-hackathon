@@ -15,11 +15,28 @@ export class MockPayError extends Error {
   }
 }
 
+/**
+ * What one executeRun call does. A PayErrorCode is thrown as if the batch was not accepted.
+ * RESERVE_FAILED: the batch is accepted but the CIS reserve is refused (CONTRACT §7), so the run
+ * comes back partially_failed and is retried by a reserve-only pay (§8 0r).
+ */
+export type MockOutcome = 'accept' | 'RESERVE_FAILED' | PayErrorCode;
+export const MOCK_OUTCOMES: readonly MockOutcome[] = [
+  'accept',
+  'RESERVE_FAILED',
+  'ALREADY_PAID',
+  'TERMS_CHANGED',
+  'INSUFFICIENT_FUNDS',
+  'NOT_CONFIGURED',
+  'OUTCOME_UNKNOWN',
+  'PROVIDER_ERROR',
+];
+
 export interface MockPayOptions {
   /** Employer balance in test USDC. */
   balance?: string;
   /** Outcome of each successive executeRun call. Default: accept every call. */
-  execute?: ('accept' | PayErrorCode)[];
+  execute?: MockOutcome[];
   /** What refreshRun reports for every leg. */
   settle?: LegStatus;
   /** Worker ids whose legs fail on refresh. */
@@ -45,9 +62,16 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
   const calls: MockPay['calls'] = { preview: 0, execute: [], refresh: 0, verify: [] };
   // OUTCOME_UNKNOWN means the provider accepted the batch but the answer was lost.
   const lostAnswers = new Set<string>();
+  // Batches the provider accepted, and CIS reserves it refused (RESERVE_FAILED), by reference.
+  const accepted = new Set<string>();
+  const reserveRefused = new Set<string>();
+  const hasReserve = (run: PayRun) => run.totals.cis_pence > 0;
+  // An accepted batch is not sent again: a reserve retry (§8 0r) needs only the reserve.
   const total = (run: PayRun) =>
-    run.lines.reduce((sum, l) => sum + units(l.usdc), 0n) +
-    (run.totals.cis_pence > 0 ? units(run.reserve.usdc) : 0n);
+    (accepted.has(run.payout_reference)
+      ? 0n
+      : run.lines.reduce((sum, l) => sum + units(l.usdc), 0n)) +
+    (hasReserve(run) ? units(run.reserve.usdc) : 0n);
 
   return {
     calls,
@@ -60,8 +84,8 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
           `MOCK: employer has ${formatUnits(balance)} test USDC, run needs ${formatUnits(total(run))}`,
         );
       return {
-        payoutToken: `MOCK-payout-${calls.preview}`,
-        reserveToken: run.totals.cis_pence > 0 ? `MOCK-reserve-${calls.preview}` : '',
+        payoutToken: accepted.has(run.payout_reference) ? '' : `MOCK-payout-${calls.preview}`,
+        reserveToken: hasReserve(run) ? `MOCK-reserve-${calls.preview}` : '',
         balance: formatUnits(balance),
         fees: null,
       };
@@ -70,16 +94,34 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
       calls.execute.push(tokens);
       const outcome = outcomes.shift() ?? 'accept';
       if (outcome === 'OUTCOME_UNKNOWN') lostAnswers.add(run.payout_reference);
-      if (outcome !== 'accept') throw new MockPayError(outcome, `MOCK: ${outcome}`);
-      return {
-        ...run,
-        batch_id: `MOCK-${run.payout_reference}`,
-        lines: run.lines.map((l) => ({ ...l, status: 'processing' as const })),
-        reserve:
-          run.totals.cis_pence > 0
-            ? { ...run.reserve, status: 'processing' as const }
-            : run.reserve,
+      if (outcome !== 'accept' && outcome !== 'RESERVE_FAILED')
+        throw new MockPayError(outcome, `MOCK: ${outcome}`);
+      // payoutToken "" is a reserve-only retry: the batch was accepted before, so its legs stay as they are.
+      const reserveOnly = tokens.payoutToken === '';
+      accepted.add(run.payout_reference);
+      // Like app/pay: an accepted send is "pending" with no error (a reserve retry arrives partially_failed).
+      const { error: _old, ...rest } = run;
+      const sent: PayRun = {
+        ...rest,
+        status: 'pending',
+        batch_id: run.batch_id ?? `MOCK-${run.payout_reference}`,
+        lines: reserveOnly
+          ? run.lines
+          : run.lines.map((l) => ({ ...l, status: 'processing' as const })),
+        reserve: hasReserve(run) ? { ...run.reserve, status: 'processing' as const } : run.reserve,
       };
+      if (outcome === 'RESERVE_FAILED' && hasReserve(run)) {
+        reserveRefused.add(run.reserve.reference);
+        const { signature: _none, ...reserve } = run.reserve;
+        return {
+          ...sent,
+          status: 'partially_failed',
+          reserve: { ...reserve, status: 'failed' },
+          error: { code: 'PROVIDER_ERROR', message: 'MOCK: CIS reserve refused' },
+        };
+      }
+      reserveRefused.delete(run.reserve.reference);
+      return sent;
     },
     async refreshRun(run) {
       calls.refresh++;
@@ -94,10 +136,11 @@ export function createMockPay(options: MockPayOptions = {}): MockPay {
             ? { ...l, status: 'failed' as const, error: 'MOCK: recipient failed' }
             : { ...l, status: settle, signature: mockSignature(i) },
         ),
-        reserve:
-          run.totals.cis_pence > 0
-            ? { ...run.reserve, status: settle, signature: mockSignature(run.lines.length) }
-            : run.reserve,
+        reserve: !hasReserve(run)
+          ? run.reserve
+          : reserveRefused.has(run.reserve.reference)
+            ? run.reserve // still failed, no signature, until a reserve-only retry
+            : { ...run.reserve, status: settle, signature: mockSignature(run.lines.length) },
       };
     },
     async verifyLeg(signature, destination, usdc) {
